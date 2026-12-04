@@ -39,6 +39,7 @@ function App() {
 | `onConnect` | `() => void` | No | Called when the voice session connects |
 | `onDisconnect` | `() => void` | No | Called when the session ends |
 | `onError` | `(error) => void` | No | Called on errors. Error has `error` (code) and `message` fields |
+| `onMicIssue` | `(issue) => void` | No | Called when we can't hear the visitor; see [Microphone problems](#microphone-problems) |
 | `className` | `string` | No | Additional CSS class for the widget container |
 | `ringtone` | `boolean \| string` | No | Play a ringtone while connecting. `true` for default, or a URL for custom audio. Disabled by default |
 
@@ -88,6 +89,7 @@ function CustomCallButton() {
 | `onConnect` | `() => void` | No | Called when the voice session connects |
 | `onDisconnect` | `() => void` | No | Called when the session ends |
 | `onError` | `(error) => void` | No | Called on errors |
+| `onMicIssue` | `(issue) => void` | No | Called when we can't hear the visitor; see [Microphone problems](#microphone-problems) |
 | `ringtone` | `boolean \| string` | No | Play a ringtone while connecting. `true` for default, or a URL for custom audio |
 
 ### Hook Return Value
@@ -102,6 +104,32 @@ function CustomCallButton() {
 | `error` | `string \| undefined` | Error message if state is `'error'` |
 | `agentName` | `string \| undefined` | Name of the connected agent |
 | `audio` | `ReactNode` | Invisible element — must be rendered in the tree |
+| `micStatus` | `'unknown' \| 'ok' \| 'denied' \| 'no_device' \| 'failed' \| 'prompt' \| 'silent'` | Whether the visitor's microphone reaches us |
+| `micMessage` | `string \| undefined` | Short English explanation and fix for a mic problem |
+| `retryMic` | `() => void` | Ask for the mic again (outside a call) or restart it (during one) |
+
+## Microphone problems
+
+A visitor whose mic isn't reaching the agent hears the agent fine and otherwise has no idea. The widget shows them a notice with how to fix it (and a **Try again** button where that helps) while the call keeps going. With the headless hook, render `phone.micStatus` / `phone.micMessage` yourself.
+
+| `micStatus` | When |
+|-------------|------|
+| `unknown` | No mic attempt yet |
+| `ok` | The mic works |
+| `denied` | Mic access blocked (`NotAllowedError`, `SecurityError`) |
+| `no_device` | No microphone (`NotFoundError`, `OverconstrainedError`) |
+| `failed` | Mic exists but couldn't start or publish (`NotReadableError`, `AbortError`, insecure page, ...) |
+| `prompt` | Connected for 5 s while the browser's permission prompt is unanswered |
+| `silent` | Connected and unmuted, but the mic's loudest sample stayed under -60 dBFS for 5 s (a muted or dead input). Clears on the first sound |
+
+`onMicIssue({ kind, message, errorName? })` fires once per kind per call, e.g. for analytics:
+
+```tsx
+useThunderPhone({
+  publishableKey,
+  onMicIssue: (issue) => analytics.capture('mic_issue', { kind: issue.kind }),
+})
+```
 
 ## Ringtone
 

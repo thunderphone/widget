@@ -2,6 +2,16 @@ import { useCallback, useEffect, useRef, useState, type ReactNode, createElement
 import { LiveKitRoom } from '@livekit/components-react'
 import { AudioHandler } from './AudioHandler'
 import { createWidgetSession, WidgetAPIError } from './api'
+import {
+  MIC_ISSUE_MESSAGES,
+  SILENCE_WINDOW_MS,
+  effectiveMicStatus,
+  isMicIssue,
+  micStatusFromError,
+  type MicBaseStatus,
+  type MicIssue,
+  type MicStatus,
+} from './micStatus'
 import type { WidgetAnalyticsContext, WidgetState, WidgetSessionResponse } from './types'
 
 const DEFAULT_RINGTONE_URL = 'https://cdn.thunderphone.com/widget/assets/ringtone-default.mp3'
@@ -26,6 +36,12 @@ export interface UseThunderPhoneOptions {
   onDisconnect?: () => void
   onError?: (error: { error: string; message: string }) => void
   /**
+   * Called when we can't hear the visitor: mic blocked, missing, failing,
+   * permission prompt left unanswered, or a live mic carrying silence. Fires
+   * once per kind per call attempt (connect()), so it can be counted.
+   */
+  onMicIssue?: (issue: MicIssue) => void
+  /**
    * Play a ringtone while connecting. Opt-in — disabled by default.
    * - `true` plays the default ringtone from the ThunderPhone CDN.
    * - A string URL plays a custom audio file.
@@ -48,6 +64,19 @@ export interface UseThunderPhoneReturn {
   audioLevelRef: React.RefObject<number>
   /** Render this somewhere in your tree — it's invisible but handles audio. */
   audio: ReactNode
+  /**
+   * Whether the visitor's microphone reaches us. `'unknown'` until the first
+   * mic attempt; `'ok'` when it works; anything else is a problem to show
+   * (see `micMessage`). `'prompt'` and `'silent'` only occur while connected.
+   */
+  micStatus: MicStatus
+  /** Short, visitor-facing explanation for a mic problem (English); undefined when there is none. */
+  micMessage: string | undefined
+  /**
+   * Ask for the mic again: re-requests permission outside a call, or
+   * restarts (and unmutes) the mic during one. The call keeps going.
+   */
+  retryMic: () => void
 }
 
 /** Resolve the ringtone option to a URL or null. */
@@ -82,6 +111,26 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
   const [error, setError] = useState<string | undefined>()
   const audioLevelRef = useRef(0)
   const setAudioLevel = useCallback((v: number) => { audioLevelRef.current = v }, [])
+
+  // --- Mic status ---
+  const [micBase, setMicBase] = useState<MicBaseStatus>('unknown')
+  const [micErrorName, setMicErrorName] = useState<string | undefined>()
+  const [micSilent, setMicSilent] = useState(false)
+  const [micPromptPending, setMicPromptPending] = useState(false)
+  const [micRetryNonce, setMicRetryNonce] = useState(0)
+  const reportedMicIssuesRef = useRef(new Set<MicStatus>())
+  const onMicIssueRef = useRef(opts.onMicIssue)
+  onMicIssueRef.current = opts.onMicIssue
+
+  const handleMicOk = useCallback(() => {
+    setMicBase('ok')
+    setMicErrorName(undefined)
+  }, [])
+  const handleMicError = useCallback((err: unknown) => {
+    setMicBase(micStatusFromError(err))
+    const name = err && typeof err === 'object' && 'name' in err ? String((err as { name: unknown }).name) : undefined
+    setMicErrorName(name)
+  }, [])
 
   // --- Warm-mic management ---
   // The stream acquired at connect() is held (not stopped) until the call
@@ -163,6 +212,7 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     setState('disconnected')
     setSession(null)
     setMuted(false)
+    setMicSilent(false)
     opts.onDisconnect?.()
     setTimeout(() => setState('idle'), 1500)
   }, [opts.onDisconnect])
@@ -176,6 +226,10 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     if (state === 'connecting' || state === 'connected') return
     setState('connecting')
     setError(undefined)
+    setMicBase('unknown')
+    setMicErrorName(undefined)
+    setMicSilent(false)
+    reportedMicIssuesRef.current = new Set()
 
     // Start ringtone immediately — this MUST happen synchronously within
     // the user-gesture (click) call stack or the browser will block it.
@@ -195,18 +249,27 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     // needed) overlaps with the API call, and HOLD the stream until the call
     // leaves 'connecting' (see warm-mic management above) so the audio
     // device is already in communications mode when LiveKit captures.
-    navigator.mediaDevices.getUserMedia({ audio: true }).then(
-      (stream) => {
-        // The attempt may already be over (fast error path, user hung up).
-        if (stateRef.current !== 'connecting') {
-          stream.getTracks().forEach((t) => t.stop())
-          return
-        }
-        releaseWarmMic()
-        warmMicRef.current = stream
-      },
-      () => {},
-    )
+    // A failure here is the earliest sign we won't hear the visitor
+    // (blocked, no device, busy), so it sets micStatus right away; LiveKit's
+    // own publish later confirms or corrects it.
+    if (!navigator.mediaDevices?.getUserMedia) {
+      // Insecure (http) page or a browser without mic support.
+      handleMicError(new TypeError('navigator.mediaDevices is unavailable'))
+    } else {
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(
+        (stream) => {
+          handleMicOk()
+          // The attempt may already be over (fast error path, user hung up).
+          if (stateRef.current !== 'connecting') {
+            stream.getTracks().forEach((t) => t.stop())
+            return
+          }
+          releaseWarmMic()
+          warmMicRef.current = stream
+        },
+        handleMicError,
+      )
+    }
 
     try {
       const analyticsContext = opts.analytics?.()
@@ -228,13 +291,92 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
         opts.onError?.({ error: 'unknown', message: 'Unable to connect.' })
       }
     }
-  }, [opts.publishableKey, opts.apiBase, opts.language, opts.voice, opts.context, opts.analytics, state, opts.onError, releaseWarmMic])
+  }, [opts.publishableKey, opts.apiBase, opts.language, opts.voice, opts.context, opts.analytics, state, opts.onError, releaseWarmMic, handleMicOk, handleMicError])
 
   const disconnect = useCallback(() => {
     handleDisconnect()
   }, [handleDisconnect])
 
   const toggleMute = useCallback(() => setMuted(m => !m), [])
+
+  const retryMic = useCallback(() => {
+    setMicSilent(false)
+    if (session) {
+      // In a call: unmute and have the AudioHandler restart LiveKit's mic.
+      setMicBase('unknown')
+      setMicErrorName(undefined)
+      setMuted(false)
+      setMicRetryNonce((n) => n + 1)
+      return
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      handleMicError(new TypeError('navigator.mediaDevices is unavailable'))
+      return
+    }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(
+      (stream) => {
+        handleMicOk()
+        if (stateRef.current === 'connecting' && !warmMicRef.current) {
+          warmMicRef.current = stream // keep it warm, as connect() does
+        } else {
+          stream.getTracks().forEach((t) => t.stop())
+        }
+      },
+      handleMicError,
+    )
+  }, [session, handleMicOk, handleMicError])
+
+  // Connected with neither a mic nor an error for the whole window: the
+  // permission prompt is sitting unanswered (or getUserMedia hung).
+  useEffect(() => {
+    setMicPromptPending(false)
+    if (state !== 'connected' || micBase !== 'unknown') return
+    const id = setTimeout(() => setMicPromptPending(true), SILENCE_WINDOW_MS)
+    return () => clearTimeout(id)
+  }, [state, micBase, micRetryNonce])
+
+  // Blocked: if the visitor allows the mic from the browser's site settings,
+  // pick it up without making them press retry.
+  const retryMicRef = useRef(retryMic)
+  retryMicRef.current = retryMic
+  useEffect(() => {
+    if (micBase !== 'denied' || typeof navigator === 'undefined' || !navigator.permissions?.query) return
+    let status: PermissionStatus | null = null
+    let cancelled = false
+    const onChange = () => {
+      if (status?.state === 'granted') retryMicRef.current()
+    }
+    navigator.permissions
+      .query({ name: 'microphone' as PermissionName })
+      .then((s) => {
+        if (cancelled) return
+        status = s
+        s.addEventListener('change', onChange)
+      })
+      .catch(() => {}) // 'microphone' isn't queryable in every browser
+    return () => {
+      cancelled = true
+      status?.removeEventListener('change', onChange)
+    }
+  }, [micBase])
+
+  const micStatus = effectiveMicStatus({
+    base: micBase,
+    silent: micSilent,
+    promptPending: micPromptPending,
+    connected: state === 'connected',
+    muted,
+  })
+  const micMessage = isMicIssue(micStatus) ? MIC_ISSUE_MESSAGES[micStatus] : undefined
+
+  // Tell the host once per kind per call attempt.
+  useEffect(() => {
+    if (!isMicIssue(micStatus) || reportedMicIssuesRef.current.has(micStatus)) return
+    reportedMicIssuesRef.current.add(micStatus)
+    const issue: MicIssue = { kind: micStatus, message: MIC_ISSUE_MESSAGES[micStatus] }
+    if (micErrorName && micStatus !== 'silent' && micStatus !== 'prompt') issue.errorName = micErrorName
+    onMicIssueRef.current?.(issue)
+  }, [micStatus, micErrorName])
 
   const audio: ReactNode = session
     ? createElement(
@@ -251,6 +393,10 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
           onDisconnected: handleDisconnect,
           muted,
           onAudioLevel: setAudioLevel,
+          onMicPublished: handleMicOk,
+          onMicError: handleMicError,
+          onMicSilence: setMicSilent,
+          micRetryNonce,
         }),
       )
     : null
@@ -266,5 +412,8 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     audioLevel: 0, // deprecated — use audioLevelRef for real-time reads
     audioLevelRef,
     audio,
+    micStatus,
+    micMessage,
+    retryMic,
   }
 }

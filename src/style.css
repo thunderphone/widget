@@ -158,3 +158,29 @@
 @keyframes tp-spin    { to { transform: rotate(360deg); } }
 @keyframes tp-pulse   { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 @keyframes tp-breathe { 0%, 100% { transform: scaleY(0.2); } 50% { transform: scaleY(0.6); } }
+
+/* ---- Mic notice (we can't hear the visitor) ---- */
+.tp--light { --tp-warn: #b45309; --tp-warn-bg: rgba(255, 251, 235, 0.92); --tp-warn-border: rgba(180, 83, 9, 0.22); }
+.tp--dark  { --tp-warn: #fbbf24; --tp-warn-bg: rgba(40, 30, 10, 0.9);    --tp-warn-border: rgba(251, 191, 36, 0.25); }
+.tp-mic {
+  display: flex; align-items: flex-start; gap: 10px;
+  width: 300px; padding: 10px 12px;
+  background: var(--tp-warn-bg); color: var(--tp-text);
+  backdrop-filter: var(--tp-glass); -webkit-backdrop-filter: var(--tp-glass);
+  border: 1px solid var(--tp-warn-border); border-radius: 16px;
+  box-shadow: var(--tp-shadow);
+  font-size: 12.5px; line-height: 1.4;
+}
+.tp-mic--above { margin-bottom: 8px; }
+.tp-mic--below { margin-top: 8px; }
+.tp-mic__icon { width: 16px; height: 16px; flex-shrink: 0; margin-top: 1px; color: var(--tp-warn); }
+.tp-mic__text { flex: 1; min-width: 0; }
+.tp-mic__retry {
+  flex-shrink: 0; align-self: center;
+  padding: 5px 10px; border-radius: 99px;
+  background: var(--tp-surface); color: var(--tp-text);
+  border: 1px solid var(--tp-border); cursor: pointer;
+  font: inherit; font-weight: 600; font-size: 12px;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.tp-mic__retry:hover { background: var(--tp-surface-hover); border-color: var(--tp-border-hover); }
