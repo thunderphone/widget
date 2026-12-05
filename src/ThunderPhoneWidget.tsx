@@ -1,6 +1,7 @@
 import { WidgetButton } from './WidgetButton'
 import { WidgetStatus } from './WidgetStatus'
 import { Waveform } from './Waveform'
+import { MicNotice } from './MicNotice'
 import { useThunderPhone } from './useThunderPhone'
 import type { ThunderPhoneWidgetProps, WidgetPosition } from './types'
 
@@ -25,7 +26,7 @@ function posStyle(p: WidgetPosition): React.CSSProperties {
 
 export function ThunderPhoneWidget({
   publishableKey, apiBase, language, voice, context, analytics, onConnect, onDisconnect, onError,
-  className, ringtone,
+  onMicIssue, micNotice = true, className, ringtone,
   position = 'bottom-right',
   primaryColor,
   title = 'Voice assistant',
@@ -44,7 +45,7 @@ export function ThunderPhoneWidget({
     return (r * 299 + g * 587 + b * 114) / 1000 > 150
   })()
   const startIconColor = isLightAccent ? '#000' : '#fff'
-  const phone = useThunderPhone({ publishableKey, apiBase, language, voice, context, analytics, onConnect, onDisconnect, onError, ringtone })
+  const phone = useThunderPhone({ publishableKey, apiBase, language, voice, context, analytics, onConnect, onDisconnect, onError, onMicIssue, ringtone })
   const levelRef = phone.audioLevelRef
 
   const act = () => {
@@ -54,12 +55,23 @@ export function ThunderPhoneWidget({
 
   const live = phone.state === 'connecting' || phone.state === 'connected'
   const vars = { '--tp-accent': resolvedColor } as React.CSSProperties
+  // The notice sits on the side of the bar facing into the page.
+  const noticeAbove = position.startsWith('bottom')
+  const notice = micNotice && phone.micIssue ? (
+    <MicNotice
+      status={phone.micIssue.kind}
+      message={phone.micIssue.message}
+      onRetry={phone.retryMic}
+      placement={noticeAbove ? 'above' : 'below'}
+    />
+  ) : null
 
   return (
     <div
       className={`tp-widget tp--${theme} ${className || ''}`}
       style={{ ...posStyle(position), ...vars }}
     >
+      {noticeAbove && notice}
       <div className="tp-bar">
         {/* Left: waveform or connecting dot */}
         {phone.state === 'connected' && <Waveform levelRef={levelRef} />}
@@ -85,6 +97,7 @@ export function ThunderPhoneWidget({
           </button>
         )}
       </div>
+      {!noticeAbove && notice}
       {phone.audio}
     </div>
   )

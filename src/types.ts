@@ -1,3 +1,5 @@
+import type { MicIssue } from './micStatus'
+
 export interface WidgetSessionResponse {
   call_id: number
   token: string
@@ -45,6 +47,18 @@ export interface ThunderPhoneWidgetProps {
   onConnect?: () => void
   onDisconnect?: () => void
   onError?: (error: WidgetError) => void
+  /**
+   * Called when we can't hear the visitor (mic blocked, missing, failing,
+   * prompt unanswered, or silent on a live call); once per kind per call.
+   * The widget also shows the visitor what to do about it.
+   */
+  onMicIssue?: (issue: MicIssue) => void
+  /**
+   * Show the built-in notice telling the visitor we can't hear them and how
+   * to fix it. Defaults to `true`. With `false`, nothing is drawn, but
+   * `onMicIssue` still fires.
+   */
+  micNotice?: boolean
   className?: string
   /**
    * Play a ringtone while connecting. Opt-in — disabled by default.
