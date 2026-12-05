@@ -40,6 +40,7 @@ function App() {
 | `onDisconnect` | `() => void` | No | Called when the session ends |
 | `onError` | `(error) => void` | No | Called on errors. Error has `error` (code) and `message` fields |
 | `onMicIssue` | `(issue) => void` | No | Called when we can't hear the visitor; see [Microphone problems](#microphone-problems) |
+| `micNotice` | `boolean` | No | Show the built-in "we can't hear you" notice. Defaults to `true`; `false` hides it while `onMicIssue` still fires |
 | `className` | `string` | No | Additional CSS class for the widget container |
 | `ringtone` | `boolean \| string` | No | Play a ringtone while connecting. `true` for default, or a URL for custom audio. Disabled by default |
 
@@ -104,25 +105,27 @@ function CustomCallButton() {
 | `error` | `string \| undefined` | Error message if state is `'error'` |
 | `agentName` | `string \| undefined` | Name of the connected agent |
 | `audio` | `ReactNode` | Invisible element — must be rendered in the tree |
-| `micStatus` | `'unknown' \| 'ok' \| 'denied' \| 'no_device' \| 'failed' \| 'prompt' \| 'silent'` | Whether the visitor's microphone reaches us |
+| `micStatus` | `'unknown' \| 'ok' \| 'denied' \| 'no_device' \| 'unsupported' \| 'failed' \| 'prompt' \| 'silent'` | Whether the visitor's microphone reaches us |
 | `micMessage` | `string \| undefined` | Short English explanation and fix for a mic problem |
+| `micIssue` | `{ kind, message, errorName?, reason? } \| undefined` | The current mic problem in full |
 | `retryMic` | `() => void` | Ask for the mic again (outside a call) or restart it (during one) |
 
 ## Microphone problems
 
-A visitor whose mic isn't reaching the agent hears the agent fine and otherwise has no idea. The widget shows them a notice with how to fix it (and a **Try again** button where that helps) while the call keeps going. With the headless hook, render `phone.micStatus` / `phone.micMessage` yourself.
+A visitor whose mic isn't reaching the agent hears the agent fine and otherwise has no idea. The widget shows them a notice with how to fix it (and a **Try again** button where that helps) while the call keeps going. A `denied` notice stays up after the call ends, until the visitor retries or starts another call, so they can fix it first; the others go away with the call. Pass `micNotice={false}` to draw your own instead. With the headless hook, render `phone.micStatus` / `phone.micMessage` yourself.
 
 | `micStatus` | When |
 |-------------|------|
 | `unknown` | No mic attempt yet |
 | `ok` | The mic works |
-| `denied` | Mic access blocked (`NotAllowedError`, `SecurityError`) |
+| `denied` | Mic access blocked (`NotAllowedError`, `SecurityError`). `reason: 'system'` when the operating system blocks the browser (Chrome's "Permission denied by system"); the message then points at the OS privacy settings instead of the address bar |
 | `no_device` | No microphone (`NotFoundError`, `OverconstrainedError`) |
-| `failed` | Mic exists but couldn't start or publish (`NotReadableError`, `AbortError`, insecure page, ...) |
-| `prompt` | Connected for 5 s while the browser's permission prompt is unanswered |
-| `silent` | Connected and unmuted, but the mic's loudest sample stayed under -60 dBFS for 5 s (a muted or dead input). Clears on the first sound |
+| `unsupported` | The browser can't capture audio on this page: no `navigator.mediaDevices` (e.g. an insecure `http://` page) or LiveKit's `DeviceUnsupportedError`. No retry button |
+| `failed` | Mic exists but couldn't start or publish (`NotReadableError`, `AbortError`, publish errors) |
+| `prompt` | Connected for 5 s while the browser's permission prompt is unanswered. No retry button |
+| `silent` | Connected and unmuted, but the mic carried near-digital silence (peak under -90 dBFS) for 10 s, not counting time while the agent was speaking: a muted, unplugged or wrong input, not a quiet visitor. Clears on the first sound |
 
-`onMicIssue({ kind, message, errorName? })` fires once per kind per call, e.g. for analytics:
+`onMicIssue({ kind, message, errorName?, reason? })` fires once per kind per call, e.g. for analytics:
 
 ```tsx
 useThunderPhone({

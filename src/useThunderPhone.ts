@@ -1,15 +1,18 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, createElement } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, createElement } from 'react'
 import { LiveKitRoom } from '@livekit/components-react'
 import { AudioHandler } from './AudioHandler'
 import { createWidgetSession, WidgetAPIError } from './api'
 import {
-  MIC_ISSUE_MESSAGES,
-  SILENCE_WINDOW_MS,
+  PROMPT_WINDOW_MS,
   effectiveMicStatus,
+  guardToCall,
   isMicIssue,
+  micIssueMessage,
+  micReasonFromError,
   micStatusFromError,
   type MicBaseStatus,
   type MicIssue,
+  type MicIssueReason,
   type MicStatus,
 } from './micStatus'
 import type { WidgetAnalyticsContext, WidgetState, WidgetSessionResponse } from './types'
@@ -73,6 +76,12 @@ export interface UseThunderPhoneReturn {
   /** Short, visitor-facing explanation for a mic problem (English); undefined when there is none. */
   micMessage: string | undefined
   /**
+   * The current mic problem in full (kind, message, error name, and `reason`
+   * where the fix differs, e.g. `'system'` for an OS-level block); undefined
+   * when there is none.
+   */
+  micIssue: MicIssue | undefined
+  /**
    * Ask for the mic again: re-requests permission outside a call, or
    * restarts (and unmutes) the mic during one. The call keeps going.
    */
@@ -115,6 +124,7 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
   // --- Mic status ---
   const [micBase, setMicBase] = useState<MicBaseStatus>('unknown')
   const [micErrorName, setMicErrorName] = useState<string | undefined>()
+  const [micReason, setMicReason] = useState<MicIssueReason | undefined>()
   const [micSilent, setMicSilent] = useState(false)
   const [micPromptPending, setMicPromptPending] = useState(false)
   const [micRetryNonce, setMicRetryNonce] = useState(0)
@@ -125,12 +135,32 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
   const handleMicOk = useCallback(() => {
     setMicBase('ok')
     setMicErrorName(undefined)
+    setMicReason(undefined)
   }, [])
   const handleMicError = useCallback((err: unknown) => {
     setMicBase(micStatusFromError(err))
     const name = err && typeof err === 'object' && 'name' in err ? String((err as { name: unknown }).name) : undefined
     setMicErrorName(name)
+    setMicReason(micReasonFromError(err))
   }, [])
+  const resetMic = useCallback(() => {
+    setMicBase('unknown')
+    setMicErrorName(undefined)
+    setMicReason(undefined)
+    setMicSilent(false)
+  }, [])
+
+  // Late results from an earlier call or attempt must not touch this one:
+  // each connect() is an attempt, each session a call.
+  const mountedRef = useRef(false)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+  const attemptRef = useRef(0)
+  const sessionRef = useRef<WidgetSessionResponse | null>(null)
 
   // --- Warm-mic management ---
   // The stream acquired at connect() is held (not stopped) until the call
@@ -209,6 +239,7 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
   }, [state])
 
   const handleDisconnect = useCallback(() => {
+    sessionRef.current = null
     setState('disconnected')
     setSession(null)
     setMuted(false)
@@ -226,10 +257,10 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     if (state === 'connecting' || state === 'connected') return
     setState('connecting')
     setError(undefined)
-    setMicBase('unknown')
-    setMicErrorName(undefined)
-    setMicSilent(false)
+    resetMic()
     reportedMicIssuesRef.current = new Set()
+    const attempt = ++attemptRef.current
+    const isThisAttempt = () => mountedRef.current && attemptRef.current === attempt
 
     // Start ringtone immediately — this MUST happen synchronously within
     // the user-gesture (click) call stack or the browser will block it.
@@ -258,16 +289,20 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     } else {
       navigator.mediaDevices.getUserMedia({ audio: true }).then(
         (stream) => {
-          handleMicOk()
-          // The attempt may already be over (fast error path, user hung up).
-          if (stateRef.current !== 'connecting') {
+          // The attempt may already be over (fast error path, user hung up,
+          // a newer attempt, or the widget unmounted): never hold the mic then.
+          if (!isThisAttempt() || stateRef.current !== 'connecting') {
             stream.getTracks().forEach((t) => t.stop())
+            if (isThisAttempt()) handleMicOk()
             return
           }
+          handleMicOk()
           releaseWarmMic()
           warmMicRef.current = stream
         },
-        handleMicError,
+        (err: unknown) => {
+          if (isThisAttempt()) handleMicError(err)
+        },
       )
     }
 
@@ -280,6 +315,8 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
         analyticsDistinctId: analyticsContext?.distinctId,
         analyticsReplayUrl: analyticsContext?.replaySessionUrl,
       })
+      if (!isThisAttempt()) return
+      sessionRef.current = sess
       setSession(sess)
     } catch (err) {
       setState('error')
@@ -291,7 +328,7 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
         opts.onError?.({ error: 'unknown', message: 'Unable to connect.' })
       }
     }
-  }, [opts.publishableKey, opts.apiBase, opts.language, opts.voice, opts.context, opts.analytics, state, opts.onError, releaseWarmMic, handleMicOk, handleMicError])
+  }, [opts.publishableKey, opts.apiBase, opts.language, opts.voice, opts.context, opts.analytics, state, opts.onError, releaseWarmMic, handleMicOk, handleMicError, resetMic])
 
   const disconnect = useCallback(() => {
     handleDisconnect()
@@ -303,8 +340,7 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     setMicSilent(false)
     if (session) {
       // In a call: unmute and have the AudioHandler restart LiveKit's mic.
-      setMicBase('unknown')
-      setMicErrorName(undefined)
+      resetMic()
       setMuted(false)
       setMicRetryNonce((n) => n + 1)
       return
@@ -313,25 +349,31 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
       handleMicError(new TypeError('navigator.mediaDevices is unavailable'))
       return
     }
+    const attempt = attemptRef.current
+    const stillHere = () => mountedRef.current && attemptRef.current === attempt
     navigator.mediaDevices.getUserMedia({ audio: true }).then(
       (stream) => {
-        handleMicOk()
-        if (stateRef.current === 'connecting' && !warmMicRef.current) {
-          warmMicRef.current = stream // keep it warm, as connect() does
+        // Keep it warm only for the same, still-connecting attempt of a
+        // mounted widget (as connect() does); otherwise release it at once.
+        if (stillHere() && stateRef.current === 'connecting' && !warmMicRef.current) {
+          warmMicRef.current = stream
         } else {
           stream.getTracks().forEach((t) => t.stop())
         }
+        if (stillHere()) handleMicOk()
       },
-      handleMicError,
+      (err: unknown) => {
+        if (stillHere()) handleMicError(err)
+      },
     )
-  }, [session, handleMicOk, handleMicError])
+  }, [session, handleMicOk, handleMicError, resetMic])
 
   // Connected with neither a mic nor an error for the whole window: the
   // permission prompt is sitting unanswered (or getUserMedia hung).
   useEffect(() => {
     setMicPromptPending(false)
     if (state !== 'connected' || micBase !== 'unknown') return
-    const id = setTimeout(() => setMicPromptPending(true), SILENCE_WINDOW_MS)
+    const id = setTimeout(() => setMicPromptPending(true), PROMPT_WINDOW_MS)
     return () => clearTimeout(id)
   }, [state, micBase, micRetryNonce])
 
@@ -367,16 +409,36 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     connected: state === 'connected',
     muted,
   })
-  const micMessage = isMicIssue(micStatus) ? MIC_ISSUE_MESSAGES[micStatus] : undefined
+  const hardIssue = isMicIssue(micStatus) && micStatus !== 'silent' && micStatus !== 'prompt'
+  const micIssueReason = hardIssue ? micReason : undefined
+  const micIssueErrorName = hardIssue ? micErrorName : undefined
+  const micMessage = isMicIssue(micStatus) ? micIssueMessage(micStatus, micIssueReason) : undefined
+  const micIssue: MicIssue | undefined = useMemo(() => {
+    if (!isMicIssue(micStatus)) return undefined
+    return {
+      kind: micStatus,
+      message: micIssueMessage(micStatus, micIssueReason),
+      ...(micIssueErrorName ? { errorName: micIssueErrorName } : {}),
+      ...(micIssueReason ? { reason: micIssueReason } : {}),
+    }
+  }, [micStatus, micIssueReason, micIssueErrorName])
 
   // Tell the host once per kind per call attempt.
   useEffect(() => {
-    if (!isMicIssue(micStatus) || reportedMicIssuesRef.current.has(micStatus)) return
-    reportedMicIssuesRef.current.add(micStatus)
-    const issue: MicIssue = { kind: micStatus, message: MIC_ISSUE_MESSAGES[micStatus] }
-    if (micErrorName && micStatus !== 'silent' && micStatus !== 'prompt') issue.errorName = micErrorName
-    onMicIssueRef.current?.(issue)
-  }, [micStatus, micErrorName])
+    if (!micIssue || reportedMicIssuesRef.current.has(micIssue.kind)) return
+    reportedMicIssuesRef.current.add(micIssue.kind)
+    onMicIssueRef.current?.(micIssue)
+  }, [micIssue])
+
+  // AudioHandler reports only while its own call is the current one.
+  const callMicHandlers = useMemo(
+    () => guardToCall(session, () => sessionRef.current, {
+      onMicPublished: handleMicOk,
+      onMicError: handleMicError,
+      onMicSilence: setMicSilent,
+    }),
+    [session, handleMicOk, handleMicError],
+  )
 
   const audio: ReactNode = session
     ? createElement(
@@ -393,9 +455,7 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
           onDisconnected: handleDisconnect,
           muted,
           onAudioLevel: setAudioLevel,
-          onMicPublished: handleMicOk,
-          onMicError: handleMicError,
-          onMicSilence: setMicSilent,
+          ...callMicHandlers,
           micRetryNonce,
         }),
       )
@@ -414,6 +474,7 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     audio,
     micStatus,
     micMessage,
+    micIssue,
     retryMic,
   }
 }

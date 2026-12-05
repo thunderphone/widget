@@ -26,7 +26,7 @@ function posStyle(p: WidgetPosition): React.CSSProperties {
 
 export function ThunderPhoneWidget({
   publishableKey, apiBase, language, voice, context, analytics, onConnect, onDisconnect, onError,
-  onMicIssue, className, ringtone,
+  onMicIssue, micNotice = true, className, ringtone,
   position = 'bottom-right',
   primaryColor,
   title = 'Voice assistant',
@@ -57,10 +57,10 @@ export function ThunderPhoneWidget({
   const vars = { '--tp-accent': resolvedColor } as React.CSSProperties
   // The notice sits on the side of the bar facing into the page.
   const noticeAbove = position.startsWith('bottom')
-  const notice = phone.micMessage ? (
+  const notice = micNotice && phone.micIssue ? (
     <MicNotice
-      status={phone.micStatus}
-      message={phone.micMessage}
+      status={phone.micIssue.kind}
+      message={phone.micIssue.message}
       onRetry={phone.retryMic}
       placement={noticeAbove ? 'above' : 'below'}
     />

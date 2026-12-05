@@ -53,6 +53,12 @@ export interface ThunderPhoneWidgetProps {
    * The widget also shows the visitor what to do about it.
    */
   onMicIssue?: (issue: MicIssue) => void
+  /**
+   * Show the built-in notice telling the visitor we can't hear them and how
+   * to fix it. Defaults to `true`. With `false`, nothing is drawn, but
+   * `onMicIssue` still fires.
+   */
+  micNotice?: boolean
   className?: string
   /**
    * Play a ringtone while connecting. Opt-in — disabled by default.
