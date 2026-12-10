@@ -48,7 +48,16 @@ export function ChatPanel({ chat, title, placement, onClose }: ChatPanelProps) {
   }
 
   return (
-    <section className={`tp-chat tp-chat--${placement}`} aria-label={`Chat with ${title}`}>
+    <section
+      className={`tp-chat tp-chat--${placement}`}
+      aria-label={`Chat with ${title}`}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          onClose()
+        }
+      }}
+    >
       <header className="tp-chat__head">
         <span className="tp-chat__title">{title}</span>
         <button type="button" className="tp-chat__close" onClick={onClose} aria-label="Close chat" title="Close chat">

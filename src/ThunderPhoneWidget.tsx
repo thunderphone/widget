@@ -63,10 +63,12 @@ export function ThunderPhoneWidget({
   const chat = useThunderPhoneChat({ publishableKey, apiBase, language, context, channels, onError })
   const levelRef = phone.audioLevelRef
 
-  const voiceOn = chat.channels !== 'text'
+  const voiceOn = chat.channels === 'voice' || chat.channels === 'both'
   const textOn = chat.available
-  const chatOpen = chat.status !== 'idle'
-  const heading = title ?? (voiceOn ? 'Voice assistant' : 'Chat assistant')
+  const chatOpen = textOn && chat.status !== 'idle'
+  // One title for the bar and the panel; "Voice assistant" only while the bar offers a call.
+  const heading = title ?? (voiceOn && !chatOpen ? 'Voice assistant' : 'Chat assistant')
+  const subtitle = !chatOpen ? 'Available now' : chat.status === 'ended' ? 'Chat ended' : 'Chatting'
 
   const act = () => {
     if (chatOpen) return // no switching from a chat to a call in v1
@@ -104,9 +106,12 @@ export function ThunderPhoneWidget({
       placement={placement}
     />
   ) : null
-  const panel = textOn && chatOpen ? (
-    <ChatPanel chat={chat} title={title ?? 'Chat assistant'} placement={placement} onClose={closeChat} />
+  const panel = chatOpen ? (
+    <ChatPanel chat={chat} title={heading} placement={placement} onClose={closeChat} />
   ) : null
+
+  // The `channels` prop and the key share no channel (the hook warns): show nothing.
+  if (chat.channels === null) return null
 
   return (
     <div
@@ -119,7 +124,7 @@ export function ThunderPhoneWidget({
         {/* Left: waveform or connecting dot */}
         {phone.state === 'connected' && <Waveform levelRef={levelRef} />}
         {phone.state === 'connecting' && <span className="tp-dot" />}
-        {!live && <Waveform />}
+        {!live && voiceOn && <Waveform />}
 
         {/* Center: text */}
         <div className="tp-meta">
@@ -127,7 +132,7 @@ export function ThunderPhoneWidget({
           {live ? (
             <WidgetStatus state={phone.state} agentName={null} errorMessage={phone.error} />
           ) : (
-            <span className="tp-sub">Available now</span>
+            <span className="tp-sub">{subtitle}</span>
           )}
         </div>
 

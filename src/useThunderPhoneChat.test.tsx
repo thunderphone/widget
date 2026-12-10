@@ -146,6 +146,66 @@ describe('ThunderPhoneWidget channels', () => {
     expect(buttons()).toEqual(['Start call'])
   })
 
+  it('renders nothing, with one warning, when the prop and the key share no channel', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    mockApi({ 'GET /widget/config': () => ({ body: { channels: 'text', turnstile_site_key: null } }) })
+    renderWidget({ channels: 'voice' })
+    await flush()
+    act(() => root!.render(<ThunderPhoneWidget publishableKey={PK} channels="voice" title="Again" />))
+    await flush()
+    expect(host.innerHTML).toBe('')
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0][0]).toMatch(/channels="voice"/)
+    warn.mockRestore()
+  })
+
+  it('text only: no voice waveform; an open chat says "Chatting"; Escape closes it', async () => {
+    mockApi({
+      'GET /widget/config': () => ({ body: { channels: 'both', turnstile_site_key: null } }),
+      'POST /widget/chat': () => ({ status: 201, body: { chat_id: 'c_1', chat_token: 'ct', messages: [], ended: false, end_reason: null } }),
+      'POST /widget/chat/c_1/end': () => ({ body: { ended: true } }),
+    })
+    renderWidget({ channels: 'text' })
+    await flush()
+    expect(host.querySelector('.tp-wave')).toBeNull()
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Start chat"]')!.click())
+    await flush()
+    expect(host.querySelector('.tp-name')?.textContent).toBe('Chat assistant')
+    expect(host.querySelector('.tp-sub')?.textContent).toBe('Chatting')
+    expect(host.querySelector('.tp-chat__title')?.textContent).toBe('Chat assistant')
+    act(() => {
+      host.querySelector('.tp-chat__input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(host.querySelector('.tp-chat')).toBeNull()
+    expect(host.querySelector('.tp-sub')?.textContent).toBe('Available now')
+  })
+
+  it('renders the first Turnstile challenge inside the chat panel', async () => {
+    const fetch = mockApi({
+      'GET /widget/config': () => ({ body: { channels: 'both', turnstile_site_key: '0xSITE' } }),
+      'POST /widget/chat': () => ({ status: 201, body: { chat_id: 'c_1', chat_token: 'ct', messages: [], ended: false, end_reason: null } }),
+    })
+    // Already loaded, so nothing waits on the script: the fastest path.
+    const containers: HTMLElement[] = []
+    window.turnstile = {
+      render: (el: HTMLElement, opts: Record<string, unknown>) => {
+        containers.push(el)
+        setTimeout(() => (opts.callback as (t: string) => void)('tok'), 0)
+        return 'w1'
+      },
+      remove: vi.fn(),
+    }
+    renderWidget()
+    await flush()
+    const type = Array.from(host.querySelectorAll('button')).find((b) => b.textContent === 'Type instead')!
+    act(() => type.click())
+    for (let i = 0; i < 3; i++) await act(() => new Promise((r) => setTimeout(r, 30)))
+    expect(containers).toHaveLength(1)
+    expect(containers[0].classList.contains('tp-turnstile')).toBe(true)
+    expect(host.querySelector('.tp-chat')!.contains(containers[0])).toBe(true)
+    expect(call(fetch, 1).body).toEqual({ turnstile_token: 'tok' })
+  })
+
   it('reopens a chat left open in this tab', async () => {
     sessionStorage.setItem(chatStorageKey(PK), JSON.stringify({ chat_id: 'c_1', chat_token: 'ct' }))
     mockApi({

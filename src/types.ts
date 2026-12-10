@@ -108,7 +108,8 @@ export interface ThunderPhoneWidgetProps {
    * `'both'`. Narrows what the publishable key allows (set per widget in
    * ThunderPhone); it can never turn on a channel the key does not offer.
    * Omitted: whatever the key offers. Voice only if the key's settings can't
-   * be loaded.
+   * be loaded. Nothing is rendered (with a console warning) when the prop
+   * and the key share no channel.
    */
   channels?: WidgetChannels
   /**
@@ -129,8 +130,8 @@ export interface ThunderPhoneWidgetProps {
   primaryColor?: string
   /**
    * Title text shown in the widget and its chat panel. Defaults to
-   * `'Voice assistant'` in the bar (`'Chat assistant'` when only text chat
-   * is on) and `'Chat assistant'` in the chat panel.
+   * `'Voice assistant'`, or `'Chat assistant'` when only text chat is on
+   * and while a chat is open.
    */
   title?: string
   /**

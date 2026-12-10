@@ -34,17 +34,17 @@ afterEach(() => {
 })
 
 describe('effectiveChannels', () => {
-  it.each<[WidgetChannels | null, WidgetChannels | undefined, WidgetChannels]>([
+  it.each<[WidgetChannels | null, WidgetChannels | undefined, WidgetChannels | null]>([
     [null, undefined, 'voice'],
     [null, 'text', 'voice'],
     [null, 'both', 'voice'],
     ['voice', undefined, 'voice'],
     ['voice', 'both', 'voice'],
-    ['voice', 'text', 'voice'], // the prop can't turn text on
+    ['voice', 'text', null], // the prop can't turn text on, and voice was taken away
     ['text', undefined, 'text'],
     ['text', 'both', 'text'],
     ['text', 'text', 'text'],
-    ['text', 'voice', 'voice'], // nothing in common: today's voice widget
+    ['text', 'voice', null], // nothing in common: nothing to show
     ['both', undefined, 'both'],
     ['both', 'both', 'both'],
     ['both', 'voice', 'voice'],
@@ -95,7 +95,7 @@ describe('ChatController init', () => {
     const fetch = mockApi({
       'GET /widget/config': config(),
       'GET /widget/chat/c_1/messages': () => ({
-        body: { chat_id: 'c_1', messages: [{ role: 'agent', text: 'Hi' }, { role: 'visitor', text: 'Yo' }], ended: false, end_reason: null },
+        body: { chat_id: 'c_1', messages: [{ role: 'visitor', text: 'Yo' }, { role: 'agent', text: 'Hi' }], ended: false, end_reason: null },
       }),
     })
     const c = new ChatController({ publishableKey: PK })
@@ -103,9 +103,64 @@ describe('ChatController init', () => {
     expect(c.getSnapshot()).toMatchObject({
       status: 'open',
       chatId: 'c_1',
-      messages: [{ role: 'agent', text: 'Hi' }, { role: 'visitor', text: 'Yo' }],
+      messages: [{ role: 'visitor', text: 'Yo' }, { role: 'agent', text: 'Hi' }],
     })
     expect(call(fetch, 1).headers.Authorization).toBe('Bearer ct_1')
+  })
+
+  describe('reloaded while the reply was in flight', () => {
+    beforeEach(() => vi.useFakeTimers())
+    afterEach(() => vi.useRealTimers())
+    const transcript = (...texts: [string, string][]) => ({
+      body: { chat_id: 'c_1', messages: texts.map(([role, text]) => ({ role, text })), ended: false, end_reason: null },
+    })
+
+    it('shows typing and fetches again until the reply is there', async () => {
+      saveStoredChat(PK, { chatId: 'c_1', chatToken: 'ct_1' })
+      let gets = 0
+      const fetch = mockApi({
+        'GET /widget/config': config(),
+        'GET /widget/chat/c_1/messages': () => (++gets < 3
+          ? transcript(['agent', 'Hi'], ['visitor', 'Open Sunday?'])
+          : transcript(['agent', 'Hi'], ['visitor', 'Open Sunday?'], ['agent', 'No, closed Sundays.'])),
+      })
+      const c = new ChatController({ publishableKey: PK })
+      await c.init()
+      expect(c.getSnapshot().status).toBe('sending')
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(c.getSnapshot().status).toBe('sending') // still no reply after 3 s
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(c.getSnapshot()).toMatchObject({ status: 'open' })
+      expect(c.getSnapshot().messages.slice(-1)[0]).toEqual({ role: 'agent', text: 'No, closed Sundays.' })
+      expect(requests(fetch).filter((r) => r.startsWith('GET /widget/chat'))).toHaveLength(3)
+    })
+
+    it('gives up after the last refetch and lets the visitor type', async () => {
+      saveStoredChat(PK, { chatId: 'c_1', chatToken: 'ct_1' })
+      const fetch = mockApi({
+        'GET /widget/config': config(),
+        'GET /widget/chat/c_1/messages': () => transcript(['visitor', 'Hello?']),
+      })
+      const c = new ChatController({ publishableKey: PK })
+      await c.init()
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(c.getSnapshot().status).toBe('open')
+      expect(requests(fetch).filter((r) => r.startsWith('GET /widget/chat'))).toHaveLength(3)
+    })
+
+    it('stops when the visitor closes the chat', async () => {
+      saveStoredChat(PK, { chatId: 'c_1', chatToken: 'ct_1' })
+      const fetch = mockApi({
+        'GET /widget/config': config(),
+        'GET /widget/chat/c_1/messages': () => transcript(['visitor', 'Hello?']),
+        'POST /widget/chat/c_1/end': () => ({ body: { ended: true } }),
+      })
+      const c = new ChatController({ publishableKey: PK })
+      await c.init()
+      c.end()
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(requests(fetch).filter((r) => r.startsWith('GET /widget/chat'))).toHaveLength(1)
+    })
   })
 
   it('clears a stored chat that has ended', async () => {

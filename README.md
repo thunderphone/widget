@@ -49,7 +49,7 @@ function App() {
 | `position` | `'bottom-right' \| 'bottom-left' \| 'top-right' \| 'top-left'` | No | Corner of the page. Defaults to `'bottom-right'` |
 | `theme` | `'light' \| 'dark'` | No | Color theme. Defaults to `'light'` |
 | `primaryColor` | `string` | No | Accent color for the buttons and the visitor's chat bubbles |
-| `title` | `string` | No | Title in the bar and chat panel. Defaults to `'Voice assistant'` in the bar (`'Chat assistant'` for a text-only widget) and `'Chat assistant'` in the chat panel |
+| `title` | `string` | No | Title in the bar and chat panel. Defaults to `'Voice assistant'`, or `'Chat assistant'` for a text-only widget and while a chat is open |
 
 ## Text chat
 
@@ -58,10 +58,10 @@ Visitors can type to your agent instead of talking. It's the same agent, with th
 Turn it on per widget in ThunderPhone: in the widget's settings choose whether visitors can talk, type or both (or ask Zeus to change it). The widget reads that setting from your publishable key, so there's nothing to change in your code.
 
 - **Both:** a **Type instead** link next to the call button opens a chat panel above the bar (below it for the top positions). The call button is disabled while the chat is open, and the link is hidden during a call.
-- **Text only:** the bar's button starts a chat instead of a call.
+- **Text only:** the bar's button starts a chat instead of a call. The widget reads the setting when it loads, so for that first moment it shows the mic button, then switches to the chat button.
 - **Voice only:** the widget looks exactly as before.
 
-The chat panel uses the widget's `theme`, `primaryColor`, `position` and `title`. Replies arrive whole, with typing dots while the agent writes. A chat stays open across page reloads in the same browser tab; closing it (×) ends it. When the agent ends the chat, the panel says so and offers **Start a new chat**.
+The chat panel uses the widget's `theme`, `primaryColor`, `position` and `title`. Replies arrive whole, with typing dots while the agent writes. A chat stays open across page reloads in the same browser tab; closing it (× or Escape) ends it. When the agent ends the chat, the panel says so and offers **Start a new chat**.
 
 The `channels` prop can only take channels away from what the key offers, never add one:
 
@@ -70,7 +70,7 @@ The `channels` prop can only take channels away from what the key offers, never 
 <ThunderPhoneWidget publishableKey="pk_live_your_publishable_key" channels="text" />
 ```
 
-If the key's settings can't be loaded (for example an older API, or a blocked request), the widget shows the voice bar as it always has. If `channels` and the key have nothing in common, it also falls back to voice.
+If the key's settings can't be loaded (for example an older API, or a blocked request), the widget shows the voice bar as it always has. If `channels` and the key have nothing in common (say `channels="voice"` on a text-only key), the widget renders nothing and logs a console warning, since neither way would work.
 
 When ThunderPhone protects chats with Cloudflare Turnstile, the widget loads Cloudflare's script as a chat starts and only then; most visitors never see a challenge. Keys without it never load anything from Cloudflare.
 
@@ -119,8 +119,8 @@ Render `chat.turnstile` inside your chat UI when it isn't null: Turnstile draws 
 | Property | Type | Description |
 |----------|------|-------------|
 | `available` | `boolean` | Text chat is on for this key |
-| `channels` | `'voice' \| 'text' \| 'both'` | What to offer: the key's setting narrowed by `channels`; `'voice'` until it loads or if it can't |
-| `status` | `'idle' \| 'starting' \| 'open' \| 'sending' \| 'ended' \| 'error'` | `sending` while waiting for the agent's reply |
+| `channels` | `'voice' \| 'text' \| 'both' \| null` | What to offer: the key's setting narrowed by `channels`; `'voice'` until it loads or if it can't; `null` when they share no channel |
+| `status` | `'idle' \| 'starting' \| 'open' \| 'sending' \| 'ended' \| 'error'` | `sending` while waiting for the agent's reply, including after a reload that happened mid-reply |
 | `messages` | `{ role: 'visitor' \| 'agent', text: string }[]` | The conversation, oldest first |
 | `error` | `string \| undefined` | Visitor-facing text for the last failure |
 | `errorCode` | `string \| undefined` | API error code, e.g. `rate_limited` or `turnstile_failed` |

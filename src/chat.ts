@@ -7,7 +7,7 @@ import {
   startChat,
   type ChatCredentials,
 } from './api'
-import { getTurnstileToken } from './turnstile'
+import { getTurnstileToken, loadTurnstile } from './turnstile'
 import type { ChatEndReason, ChatMessage, WidgetChannels, WidgetConfig } from './types'
 
 /** The API rejects longer messages; the widget's input stops at this length. */
@@ -26,19 +26,34 @@ const offers = (channels: WidgetChannels, channel: 'voice' | 'text') =>
  * The channels the widget shows: the key's config narrowed by the `channels`
  * prop. The prop can only take channels away. Without a config (still
  * loading, or the request failed) the widget is voice only, as before chat
- * existed, and voice is also the fallback when the two share no channel.
+ * existed. Null when the prop and the key share no channel: there is
+ * nothing the visitor could use, so the widget shows nothing.
  */
 export function effectiveChannels(
   config: WidgetChannels | null | undefined,
   requested?: WidgetChannels,
-): WidgetChannels {
+): WidgetChannels | null {
   if (!config) return 'voice'
   const want = requested ?? 'both'
   const voice = offers(config, 'voice') && offers(want, 'voice')
   const text = offers(config, 'text') && offers(want, 'text')
   if (voice && text) return 'both'
   if (text) return 'text'
-  return 'voice'
+  if (voice) return 'voice'
+  return null
+}
+
+const warnedNoChannel = new Set<string>()
+
+/** Tell the developer once per key and prop why the widget shows nothing. */
+export function warnNoChannel(publishableKey: string, config: WidgetChannels, requested: WidgetChannels | undefined): void {
+  const id = `${publishableKey}|${config}|${requested}`
+  if (warnedNoChannel.has(id) || typeof console === 'undefined') return
+  warnedNoChannel.add(id)
+  console.warn(
+    `ThunderPhone: channels="${requested}" has nothing in common with this key's setting ("${config}"), ` +
+      'so the widget shows nothing. Change the prop, or the widget\'s setting in ThunderPhone.',
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -90,6 +105,17 @@ export function clearStoredChat(publishableKey: string): void {
 
 /** Errors that mean the stored chat is gone for good. */
 const CHAT_GONE = new Set(['chat_ended', 'chat_not_found', 'invalid_chat_token'])
+
+/**
+ * A reloaded chat whose last message is the visitor's still has the agent's
+ * reply in flight: fetch the transcript again after these delays.
+ */
+export const RESTORE_REFETCH_DELAYS_MS = [3_000, 10_000]
+
+/** How long start() waits for the UI to render its Turnstile container. */
+const CONTAINER_WAIT_MS = 500
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 // ---------------------------------------------------------------------------
 // Visitor-facing error text
@@ -186,7 +212,8 @@ export class ChatController {
 
   /** Text chat is on for this key and not narrowed away by the `channels` option. */
   get available(): boolean {
-    return offers(effectiveChannels(this.state.config?.channels, this.opts.channels), 'text')
+    const channels = effectiveChannels(this.state.config?.channels, this.opts.channels)
+    return !!channels && offers(channels, 'text')
   }
 
   private set(patch: Partial<ChatSnapshot>): void {
@@ -221,12 +248,47 @@ export class ChatController {
         return
       }
       this.chat = stored
-      this.set({ messages: transcript.messages, status: 'open' })
+      if (transcript.messages[transcript.messages.length - 1]?.role === 'visitor') {
+        this.set({ messages: transcript.messages, status: 'sending' })
+        void this.catchUp(gen)
+      } else {
+        this.set({ messages: transcript.messages, status: 'open' })
+      }
     } catch (err) {
       if (gen !== this.generation) return
       if (err instanceof WidgetAPIError && CHAT_GONE.has(err.code)) clearStoredChat(publishableKey)
       // Anything else (offline): keep it, so the next page load can try again.
     }
+  }
+
+  /**
+   * The page reloaded while the agent's reply was in flight: show typing
+   * dots and fetch the transcript again until the reply is there.
+   */
+  private async catchUp(gen: number): Promise<void> {
+    const { publishableKey, apiBase } = this.opts
+    for (const delay of RESTORE_REFETCH_DELAYS_MS) {
+      await sleep(delay)
+      const chat = this.chat
+      if (gen !== this.generation || !chat) return
+      try {
+        const transcript = await getChatMessages(publishableKey, apiBase, chat)
+        if (gen !== this.generation) return
+        if (transcript.ended) {
+          this.finish(transcript.messages, transcript.end_reason)
+          return
+        }
+        this.set({ messages: transcript.messages })
+        if (transcript.messages[transcript.messages.length - 1]?.role !== 'visitor') break
+      } catch (err) {
+        if (gen !== this.generation) return
+        if (err instanceof WidgetAPIError && CHAT_GONE.has(err.code)) {
+          this.finish(this.state.messages, null)
+          return
+        }
+      }
+    }
+    if (gen === this.generation && this.state.status === 'sending') this.set({ status: 'open' })
   }
 
   /** The widget unmounted: drop results still in flight. The chat stays open for a reload. */
@@ -359,7 +421,14 @@ export class ChatController {
   }
 
   private async turnstileToken(siteKey: string): Promise<string> {
-    const container = this.opts.getTurnstileContainer?.()
+    await loadTurnstile()
+    // start() has just opened the panel; give the UI a moment to render
+    // the container the challenge belongs in.
+    let container = this.opts.getTurnstileContainer?.() ?? null
+    for (let waited = 0; !container && this.opts.getTurnstileContainer && waited < CONTAINER_WAIT_MS; waited += 16) {
+      await sleep(16)
+      container = this.opts.getTurnstileContainer() ?? null
+    }
     if (container) return getTurnstileToken(siteKey, container)
     // Headless use without the `turnstile` element rendered: a temporary one.
     const el = document.createElement('div')

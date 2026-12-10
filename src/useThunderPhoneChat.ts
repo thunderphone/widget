@@ -1,5 +1,5 @@
 import { createElement, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { ChatController, effectiveChannels, type ChatStatus } from './chat'
+import { ChatController, effectiveChannels, warnNoChannel, type ChatStatus } from './chat'
 import type { ChatEndReason, ChatMessage, WidgetChannels } from './types'
 
 export interface UseThunderPhoneChatOptions {
@@ -23,8 +23,12 @@ export interface UseThunderPhoneChatOptions {
 export interface UseThunderPhoneChatReturn {
   /** Text chat is on for this key (and not narrowed away by `channels`). */
   available: boolean
-  /** The channels to offer: the key's config narrowed by `channels`; `'voice'` until it loads or if it fails. */
-  channels: WidgetChannels
+  /**
+   * The channels to offer: the key's config narrowed by `channels`; `'voice'`
+   * until it loads or if it fails. Null when `channels` and the key share no
+   * channel: offer nothing.
+   */
+  channels: WidgetChannels | null
   /** The key's config request has finished (either way). */
   configLoaded: boolean
   /** The open chat's id, or null. */
@@ -77,6 +81,10 @@ export function useThunderPhoneChat(opts: UseThunderPhoneChatOptions): UseThunde
 
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
   const channels = effectiveChannels(snap.config?.channels, opts.channels)
+  const configChannels = snap.config?.channels
+  useEffect(() => {
+    if (channels === null && configChannels) warnNoChannel(opts.publishableKey, configChannels, opts.channels)
+  }, [channels, configChannels, opts.publishableKey, opts.channels])
 
   const [actions] = useState(() => ({
     start: () => controller.start(),
@@ -86,7 +94,7 @@ export function useThunderPhoneChat(opts: UseThunderPhoneChatOptions): UseThunde
   }))
 
   return {
-    available: channels !== 'voice',
+    available: channels === 'text' || channels === 'both',
     channels,
     configLoaded: snap.configLoaded,
     chatId: snap.chatId,
