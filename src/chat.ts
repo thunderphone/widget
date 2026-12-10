@@ -107,6 +107,17 @@ export function clearStoredChat(publishableKey: string): void {
 const CHAT_GONE = new Set(['chat_ended', 'chat_not_found', 'invalid_chat_token'])
 
 /**
+ * Errors on a message that end the chat on the server: the widget or chat was
+ * turned off mid-chat, or the business's account can't pay for more replies.
+ */
+const CHAT_ENDED_ON_SEND = new Set([
+  'agent_widget_off',
+  'chat_unavailable',
+  'insufficient_balance',
+  'spending_limit_reached',
+])
+
+/**
  * A reloaded chat whose last message is the visitor's still has the agent's
  * reply in flight: fetch the transcript again after these delays.
  */
@@ -396,7 +407,7 @@ export class ChatController {
       else this.set({ messages: next, status: 'open' })
     } catch (err) {
       if (gen !== this.generation) return
-      if (err instanceof WidgetAPIError && CHAT_GONE.has(err.code)) {
+      if (err instanceof WidgetAPIError && (CHAT_GONE.has(err.code) || CHAT_ENDED_ON_SEND.has(err.code))) {
         this.finish(this.state.messages, null)
         return
       }

@@ -253,7 +253,15 @@ describe('ChatController chat flow', () => {
     expect(sessionStorage.getItem(STORE)).toBeNull()
   })
 
-  it.each(['chat_ended', 'chat_not_found', 'invalid_chat_token'])('treats %s as ended', async (code) => {
+  it.each([
+    'chat_ended',
+    'chat_not_found',
+    'invalid_chat_token',
+    'agent_widget_off',
+    'chat_unavailable',
+    'insufficient_balance',
+    'spending_limit_reached',
+  ])('treats %s as ended', async (code) => {
     const { c } = await openChat({ 'POST /widget/chat/c_1/messages': () => apiError(409, code) })
     await c.sendMessage('Hello?')
     expect(c.getSnapshot()).toMatchObject({ status: 'ended', error: undefined })
