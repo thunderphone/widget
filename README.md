@@ -1,6 +1,6 @@
 # ThunderPhone Widget
 
-Embed a ThunderPhone voice AI agent on any website. Users can talk to your agent directly from your site using their browser microphone.
+Embed a ThunderPhone AI agent on any website. Visitors can talk to your agent from your site using their browser microphone, or type to it in a small chat panel.
 
 ## Installation
 
@@ -43,6 +43,95 @@ function App() {
 | `micNotice` | `boolean` | No | Show the built-in "we can't hear you" notice. Defaults to `true`; `false` hides it while `onMicIssue` still fires |
 | `className` | `string` | No | Additional CSS class for the widget container |
 | `ringtone` | `boolean \| string` | No | Play a ringtone while connecting. `true` for default, or a URL for custom audio. Disabled by default |
+| `channels` | `'voice' \| 'text' \| 'both'` | No | Narrow how visitors can reach the agent; see [Text chat](#text-chat). Defaults to whatever the key offers |
+| `context` | `string` | No | Factual context about the page, sent to the agent with each call or chat |
+| `language` | `string` | No | Language code or locale for the call or chat, e.g. `"es"` or `"fr-FR"` |
+| `position` | `'bottom-right' \| 'bottom-left' \| 'top-right' \| 'top-left'` | No | Corner of the page. Defaults to `'bottom-right'` |
+| `theme` | `'light' \| 'dark'` | No | Color theme. Defaults to `'light'` |
+| `primaryColor` | `string` | No | Accent color for the buttons and the visitor's chat bubbles |
+| `title` | `string` | No | Title in the bar and chat panel. Defaults to `'Voice assistant'`, or `'Chat assistant'` for a text-only widget and while a chat is open |
+
+## Text chat
+
+Visitors can type to your agent instead of talking. It's the same agent, with the same prompt and tools; the chat shows up with your calls in ThunderPhone, with its transcript, summary and data fields.
+
+Turn it on per widget in ThunderPhone: in the widget's settings choose whether visitors can talk, type or both (or ask Zeus to change it). The widget reads that setting from your publishable key, so there's nothing to change in your code.
+
+- **Both:** a **Type instead** link next to the call button opens a chat panel above the bar (below it for the top positions). The call button is disabled while the chat is open, and the link is hidden during a call.
+- **Text only:** the bar's button starts a chat instead of a call. The widget reads the setting when it loads, so for that first moment it shows the mic button, then switches to the chat button.
+- **Voice only:** the widget looks exactly as before.
+
+The chat panel uses the widget's `theme`, `primaryColor`, `position` and `title`. Replies arrive whole, with typing dots while the agent writes. A chat stays open across page reloads in the same browser tab; closing it (× or Escape) ends it. When the agent ends the chat, the panel says so and offers **Start a new chat**.
+
+The `channels` prop can only take channels away from what the key offers, never add one:
+
+```tsx
+// Only offer typing on this page, even if the key also allows calls
+<ThunderPhoneWidget publishableKey="pk_live_your_publishable_key" channels="text" />
+```
+
+If the key's settings can't be loaded (for example an older API, or a blocked request), the widget shows the voice bar as it always has. If `channels` and the key have nothing in common (say `channels="voice"` on a text-only key), the widget renders nothing and logs a console warning, since neither way would work.
+
+When ThunderPhone protects chats with Cloudflare Turnstile, the widget loads Cloudflare's script as a chat starts and only then; most visitors never see a challenge. Keys without it never load anything from Cloudflare.
+
+### Chat hook
+
+`useThunderPhoneChat` runs the chat without the built-in UI:
+
+```tsx
+import { useState } from 'react'
+import { useThunderPhoneChat } from '@thunderphone/widget'
+
+function CustomChat() {
+  const chat = useThunderPhoneChat({ publishableKey: 'pk_live_your_publishable_key' })
+  const [text, setText] = useState('')
+  if (!chat.available) return null
+
+  if (chat.status === 'idle') return <button onClick={chat.start}>Chat with us</button>
+
+  return (
+    <div>
+      {chat.messages.map((m, i) => <p key={i} className={m.role}>{m.text}</p>)}
+      {(chat.status === 'starting' || chat.status === 'sending') && <p>…</p>}
+      {chat.error && <p>{chat.error} {chat.canRetry && <button onClick={chat.retry}>Try again</button>}</p>}
+      {chat.turnstile}
+      <form onSubmit={(e) => { e.preventDefault(); chat.sendMessage(text); setText('') }}>
+        <input value={text} maxLength={1000} onChange={(e) => setText(e.target.value)} />
+      </form>
+      <button onClick={chat.end}>Close</button>
+    </div>
+  )
+}
+```
+
+Render `chat.turnstile` inside your chat UI when it isn't null: Turnstile draws a challenge there in the rare case it needs a click.
+
+| Option | Type | Required | Description |
+|--------|------|----------|-------------|
+| `publishableKey` | `string` | Yes | Your publishable API key |
+| `apiBase` | `string` | No | API base URL override |
+| `channels` | `'voice' \| 'text' \| 'both'` | No | Narrow the key's channels; `available` is true only when both allow text |
+| `context` | `string` | No | Page context, sent when the chat starts |
+| `language` | `string` | No | Language code or locale, sent when the chat starts |
+| `variables` | `object` | No | Variables for the agent, sent when the chat starts |
+| `onError` | `(error) => void` | No | Called when starting or sending fails, with `error` (code) and `message` |
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `available` | `boolean` | Text chat is on for this key |
+| `channels` | `'voice' \| 'text' \| 'both' \| null` | What to offer: the key's setting narrowed by `channels`; `'voice'` until it loads or if it can't; `null` when they share no channel |
+| `status` | `'idle' \| 'starting' \| 'open' \| 'sending' \| 'ended' \| 'error'` | `sending` while waiting for the agent's reply, including after a reload that happened mid-reply |
+| `messages` | `{ role: 'visitor' \| 'agent', text: string }[]` | The conversation, oldest first |
+| `error` | `string \| undefined` | Visitor-facing text for the last failure |
+| `errorCode` | `string \| undefined` | API error code, e.g. `rate_limited` or `turnstile_failed` |
+| `canRetry` | `boolean` | Whether `retry()` can redo the failed start or message |
+| `endReason` | `string \| null` | Why the chat ended: `visitor_closed`, `agent_ended`, `idle` or `cap` |
+| `chatId` | `string \| null` | The open chat's id |
+| `start` | `() => Promise<void>` | Start a chat (or a new one after the last ended) |
+| `sendMessage` | `(text: string) => Promise<void>` | Send a message of up to 1000 characters |
+| `retry` | `() => Promise<void>` | Retry the failed start or message |
+| `end` | `() => void` | End the chat and forget it |
+| `turnstile` | `ReactNode` | Render it in your chat UI when not null |
 
 ## Headless Hook
 
@@ -174,7 +263,7 @@ The widget uses plain CSS with `tp-` prefixed classes, so it won't conflict with
 
 | Class | Element |
 |-------|---------|
-| `.tp-widget` | Outer container (inline-flex) |
+| `.tp-widget` | Outer container (flex column: chat panel or mic notice, then the bar) |
 | `.tp-button` | All buttons (circular, 44px) |
 | `.tp-button--start` | Start/mic button |
 | `.tp-button--mute` | Mute toggle button |
@@ -182,6 +271,10 @@ The widget uses plain CSS with `tp-` prefixed classes, so it won't conflict with
 | `.tp-status` | Status text container |
 | `.tp-status__name` | Agent name |
 | `.tp-status__text` | Connection state / timer |
+| `.tp-type` | "Type instead" link |
+| `.tp-chat` | Chat panel |
+| `.tp-chat__msg--visitor` / `.tp-chat__msg--agent` | Chat bubbles |
+| `.tp-chat__input` / `.tp-chat__send` | Chat input and send button |
 
 Example — custom colors:
 
@@ -225,7 +318,7 @@ https://cdn.thunderphone.com/widget/latest/widget.js
 https://cdn.thunderphone.com/widget/latest/style.css
 ```
 
-`ThunderPhone.mount()` accepts the same options as the React component props above, plus `element` (CSS selector or DOM element). It returns a handle for cleanup:
+`ThunderPhone.mount()` accepts the same options as the React component props above (including `channels`), plus `element` (CSS selector or DOM element). It returns a handle for cleanup:
 
 ```js
 const widget = ThunderPhone.mount({ element: '#thunderphone', publishableKey: '...' })
