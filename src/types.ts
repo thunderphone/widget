@@ -13,6 +13,49 @@ export interface WidgetError {
   message: string
 }
 
+/** Which ways a visitor can reach the agent: talk, type, or both. */
+export type WidgetChannels = 'voice' | 'text' | 'both'
+
+/** GET /widget/config */
+export interface WidgetConfig {
+  channels: WidgetChannels
+  /** Cloudflare Turnstile site key; when set, starting a chat needs a Turnstile token. */
+  turnstile_site_key: string | null
+}
+
+export interface ChatMessage {
+  role: 'visitor' | 'agent'
+  text: string
+}
+
+/** Why a chat ended: `visitor_closed`, `agent_ended`, `idle` or `cap`. */
+export type ChatEndReason = string
+
+/** POST /widget/chat */
+export interface StartChatResponse {
+  chat_id: string
+  chat_token: string
+  messages: ChatMessage[]
+  ended: boolean
+  end_reason: ChatEndReason | null
+}
+
+/** POST /widget/chat/<id>/messages */
+export interface ChatReplyResponse {
+  chat_id: string
+  messages: ChatMessage[]
+  ended: boolean
+  end_reason: ChatEndReason | null
+}
+
+/** GET /widget/chat/<id>/messages: the whole visible transcript. */
+export type ChatTranscriptResponse = ChatReplyResponse
+
+/** POST /widget/chat/<id>/end */
+export interface ChatEndResponse {
+  ended: boolean
+}
+
 export type WidgetState = 'idle' | 'connecting' | 'connected' | 'disconnected' | 'error'
 
 export type WidgetPosition = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left'
@@ -61,6 +104,14 @@ export interface ThunderPhoneWidgetProps {
   micNotice?: boolean
   className?: string
   /**
+   * Which ways the visitor can reach the agent: `'voice'`, `'text'` or
+   * `'both'`. Narrows what the publishable key allows (set per widget in
+   * ThunderPhone); it can never turn on a channel the key does not offer.
+   * Omitted: whatever the key offers. Voice only if the key's settings can't
+   * be loaded.
+   */
+  channels?: WidgetChannels
+  /**
    * Play a ringtone while connecting. Opt-in — disabled by default.
    * - `true` plays the default ringtone from the ThunderPhone CDN.
    * - A string URL plays a custom audio file.
@@ -77,7 +128,9 @@ export interface ThunderPhoneWidgetProps {
    */
   primaryColor?: string
   /**
-   * Title text shown in the widget. Defaults to `'Voice assistant'`.
+   * Title text shown in the widget and its chat panel. Defaults to
+   * `'Voice assistant'` in the bar (`'Chat assistant'` when only text chat
+   * is on) and `'Chat assistant'` in the chat panel.
    */
   title?: string
   /**
