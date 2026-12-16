@@ -33,7 +33,7 @@ We welcome contributions from the community! Whether it's a bug fix, new feature
 1. Push your branch to your fork and open a pull request against the `main` branch of this repository.
 2. Write a clear PR description that explains **what** the change does and **why** it is needed.
 3. All PRs must pass CI checks (build and type check) before they can be merged.
-4. All PRs require approval from at least one [thunderphone](https://github.com/thunderphone) organization member before merging.
+4. A ThunderPhone maintainer looks over outside contributions and merges them.
 
 ## Code of Conduct
 
