@@ -18,3 +18,4 @@ export type {
   ChatEndReason,
 } from './types'
 export type { MicStatus, MicIssue, MicIssueKind, MicIssueReason } from './micStatus'
+export type { ConnectionFailure } from './connection'

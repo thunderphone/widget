@@ -42,7 +42,7 @@ function posStyle(p: WidgetPosition): React.CSSProperties {
 
 export function ThunderPhoneWidget({
   publishableKey, apiBase, language, voice, context, analytics, onConnect, onDisconnect, onError,
-  onMicIssue, micNotice = true, className, ringtone, channels,
+  onConnectionFailed, onMicIssue, micNotice = true, className, ringtone, channels,
   position = 'bottom-right',
   primaryColor,
   title,
@@ -61,7 +61,7 @@ export function ThunderPhoneWidget({
     return (r * 299 + g * 587 + b * 114) / 1000 > 150
   })()
   const startIconColor = isLightAccent ? '#000' : '#fff'
-  const phone = useThunderPhone({ publishableKey, apiBase, language, voice, context, analytics, onConnect, onDisconnect, onError, onMicIssue, ringtone })
+  const phone = useThunderPhone({ publishableKey, apiBase, language, voice, context, analytics, onConnect, onDisconnect, onError, onConnectionFailed, onMicIssue, ringtone })
   const chat = useThunderPhoneChat({ publishableKey, apiBase, language, context, channels, onError })
   const levelRef = phone.audioLevelRef
 

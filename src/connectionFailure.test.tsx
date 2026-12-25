@@ -62,7 +62,8 @@ function render() {
       publishableKey="pk"
       onConnect={() => events.push('connect')}
       onDisconnect={() => events.push('disconnect')}
-      onError={(e) => events.push(e.error)}
+      onError={(e) => events.push(`error:${e.error}`)}
+      onConnectionFailed={(f) => events.push(f.error)}
     />,
   ))
 }
@@ -134,7 +135,7 @@ describe('a call that never connects', () => {
     await press('Start call')
     expect(host.textContent).toContain(CALL_NOT_STARTED_MESSAGE)
     expect(host.textContent).not.toContain('allow list')
-    expect(events).toEqual(['origin_not_allowed'])
+    expect(events).toEqual(['error:origin_not_allowed'])
   })
 })
 

@@ -1,5 +1,12 @@
-/** `onError` / `errorCode` when the call was set up but its voice connection never came up. */
+/** `errorCode` when the call was set up but its voice connection never came up. */
 export const CONNECTION_FAILED = 'connection_failed'
+
+/** What `onConnectionFailed` gets. */
+export interface ConnectionFailure {
+  error: typeof CONNECTION_FAILED
+  /** Short, visitor-facing explanation (English). */
+  message: string
+}
 
 export const CONNECTION_FAILED_MESSAGE =
   "We couldn't connect the call. Check your internet connection and turn off any VPN or ad blocker, then try again."

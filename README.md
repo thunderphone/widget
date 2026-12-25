@@ -38,7 +38,8 @@ function App() {
 | `apiBase` | `string` | No | API base URL (defaults to `https://api.thunderphone.com/v1`) |
 | `onConnect` | `() => void` | No | Called when the voice session connects |
 | `onDisconnect` | `() => void` | No | Called when the session ends |
-| `onError` | `(error) => void` | No | Called on errors. Error has `error` (code) and `message` fields; see [Calls that don't connect](#calls-that-dont-connect) |
+| `onError` | `(error) => void` | No | Called on errors. Error has `error` (code) and `message` fields |
+| `onConnectionFailed` | `(failure) => void` | No | Called when the voice connection never came up; see [Calls that don't connect](#calls-that-dont-connect) |
 | `onMicIssue` | `(issue) => void` | No | Called when we can't hear the visitor; see [Microphone problems](#microphone-problems) |
 | `micNotice` | `boolean` | No | Show the built-in "we can't hear you" notice. Defaults to `true`; `false` hides it while `onMicIssue` still fires |
 | `className` | `string` | No | Additional CSS class for the widget container |
@@ -179,6 +180,7 @@ function CustomCallButton() {
 | `onConnect` | `() => void` | No | Called when the voice session connects |
 | `onDisconnect` | `() => void` | No | Called when the session ends |
 | `onError` | `(error) => void` | No | Called on errors |
+| `onConnectionFailed` | `(failure) => void` | No | Called when the voice connection never came up; see [Calls that don't connect](#calls-that-dont-connect) |
 | `onMicIssue` | `(issue) => void` | No | Called when we can't hear the visitor; see [Microphone problems](#microphone-problems) |
 | `ringtone` | `boolean \| string` | No | Play a ringtone while connecting. `true` for default, or a URL for custom audio |
 
@@ -202,9 +204,9 @@ function CustomCallButton() {
 
 ## Calls that don't connect
 
-If the visitor's browser can't open the voice connection (often a VPN, firewall or ad blocker), or the call is still connecting after 35 s, the widget stops, shows a notice with **Try again**, and calls `onError` with the code `connection_failed`, then `onDisconnect`. Other codes mean the call couldn't be set up at all.
+If the visitor's browser can't open the voice connection (often a VPN, firewall or ad blocker), or the call is still connecting after 35 s, the widget stops and shows a notice with **Try again**. It calls `onConnectionFailed({ error: 'connection_failed', message })`, then `onDisconnect`; `onError` isn't called. With the headless hook, `state` is `'error'` and `errorCode` is `connection_failed`.
 
-`onError` covers more than the microphone, so check `error` before telling the visitor what went wrong; microphone problems have their own callback, `onMicIssue`.
+If the call couldn't be set up at all, the widget shows a notice too, and `onError` gets the API's error code.
 
 ## Microphone problems
 

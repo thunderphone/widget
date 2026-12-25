@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, crea
 import { LiveKitRoom } from '@livekit/components-react'
 import { AudioHandler } from './AudioHandler'
 import { createWidgetSession, WidgetAPIError } from './api'
-import { CONNECTION_FAILED, CONNECTION_FAILED_MESSAGE, CONNECT_TIMEOUT_MS } from './connection'
+import { CONNECTION_FAILED, CONNECTION_FAILED_MESSAGE, CONNECT_TIMEOUT_MS, type ConnectionFailure } from './connection'
 import {
   PROMPT_WINDOW_MS,
   effectiveMicStatus,
@@ -40,6 +40,11 @@ export interface UseThunderPhoneOptions {
   onConnect?: () => void
   onDisconnect?: () => void
   onError?: (error: { error: string; message: string }) => void
+  /**
+   * Called when a call was set up but its voice connection never came up
+   * (followed by `onDisconnect`). Separate from `onError`, which it doesn't call.
+   */
+  onConnectionFailed?: (failure: ConnectionFailure) => void
   /**
    * Called when we can't hear the visitor: mic blocked, missing, failing,
    * permission prompt left unanswered, or a live mic carrying silence. Fires
@@ -145,8 +150,8 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
   onConnectRef.current = opts.onConnect
   const onDisconnectRef = useRef(opts.onDisconnect)
   onDisconnectRef.current = opts.onDisconnect
-  const onErrorRef = useRef(opts.onError)
-  onErrorRef.current = opts.onError
+  const onConnectionFailedRef = useRef(opts.onConnectionFailed)
+  onConnectionFailedRef.current = opts.onConnectionFailed
 
   const handleMicOk = useCallback(() => {
     setMicBase('ok')
@@ -280,7 +285,7 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     setMicSilent(false)
     setError(CONNECTION_FAILED_MESSAGE)
     setErrorCode(CONNECTION_FAILED)
-    onErrorRef.current?.({ error: CONNECTION_FAILED, message: CONNECTION_FAILED_MESSAGE })
+    onConnectionFailedRef.current?.({ error: CONNECTION_FAILED, message: CONNECTION_FAILED_MESSAGE })
     // A dropped connection has always called this; pages reset their own call UI on it.
     onDisconnectRef.current?.()
   }, [])
