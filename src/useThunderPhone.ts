@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, crea
 import { LiveKitRoom } from '@livekit/components-react'
 import { AudioHandler } from './AudioHandler'
 import { createWidgetSession, WidgetAPIError } from './api'
+import { CONNECTION_FAILED, CONNECTION_FAILED_MESSAGE, CONNECT_TIMEOUT_MS, type ConnectionFailure } from './connection'
 import {
   PROMPT_WINDOW_MS,
   effectiveMicStatus,
@@ -9,6 +10,7 @@ import {
   isMicIssue,
   micIssueMessage,
   micReasonFromError,
+  isPublishError,
   micStatusFromError,
   type MicBaseStatus,
   type MicIssue,
@@ -39,6 +41,11 @@ export interface UseThunderPhoneOptions {
   onDisconnect?: () => void
   onError?: (error: { error: string; message: string }) => void
   /**
+   * Called when a call was set up but its voice connection never came up
+   * (followed by `onDisconnect`). Separate from `onError`, which it doesn't call.
+   */
+  onConnectionFailed?: (failure: ConnectionFailure) => void
+  /**
    * Called when we can't hear the visitor: mic blocked, missing, failing,
    * permission prompt left unanswered, or a live mic carrying silence. Fires
    * once per kind per call attempt (connect()), so it can be counted.
@@ -60,6 +67,8 @@ export interface UseThunderPhoneReturn {
   toggleMute: () => void
   isMuted: boolean
   error: string | undefined
+  /** Code behind `error`: an API error code, `'unknown'`, or `'connection_failed'` when the voice connection never came up. */
+  errorCode: string | undefined
   agentName: string | undefined
   /** 0–1 audio level (static snapshot, for convenience). */
   audioLevel: number
@@ -118,6 +127,7 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
   const [session, setSession] = useState<WidgetSessionResponse | null>(null)
   const [muted, setMuted] = useState(false)
   const [error, setError] = useState<string | undefined>()
+  const [errorCode, setErrorCode] = useState<string | undefined>()
   const audioLevelRef = useRef(0)
   const setAudioLevel = useCallback((v: number) => { audioLevelRef.current = v }, [])
 
@@ -125,28 +135,44 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
   const [micBase, setMicBase] = useState<MicBaseStatus>('unknown')
   const [micErrorName, setMicErrorName] = useState<string | undefined>()
   const [micReason, setMicReason] = useState<MicIssueReason | undefined>()
+  // LiveKit gave up publishing the mic before the call connected. That is the
+  // connection's fault until the call connects anyway, so it isn't shown before.
+  const [micUnpublished, setMicUnpublished] = useState(false)
   const [micSilent, setMicSilent] = useState(false)
   const [micPromptPending, setMicPromptPending] = useState(false)
   const [micRetryNonce, setMicRetryNonce] = useState(0)
   const reportedMicIssuesRef = useRef(new Set<MicStatus>())
   const onMicIssueRef = useRef(opts.onMicIssue)
   onMicIssueRef.current = opts.onMicIssue
+  // Read through refs: pages pass these inline, and a new identity on every
+  // render must not re-run the live call's room listeners.
+  const onConnectRef = useRef(opts.onConnect)
+  onConnectRef.current = opts.onConnect
+  const onDisconnectRef = useRef(opts.onDisconnect)
+  onDisconnectRef.current = opts.onDisconnect
+  const onErrorRef = useRef(opts.onError)
+  onErrorRef.current = opts.onError
+  const onConnectionFailedRef = useRef(opts.onConnectionFailed)
+  onConnectionFailedRef.current = opts.onConnectionFailed
 
   const handleMicOk = useCallback(() => {
     setMicBase('ok')
     setMicErrorName(undefined)
     setMicReason(undefined)
+    setMicUnpublished(false)
   }, [])
   const handleMicError = useCallback((err: unknown) => {
     setMicBase(micStatusFromError(err))
     const name = err && typeof err === 'object' && 'name' in err ? String((err as { name: unknown }).name) : undefined
     setMicErrorName(name)
     setMicReason(micReasonFromError(err))
+    setMicUnpublished(false)
   }, [])
   const resetMic = useCallback(() => {
     setMicBase('unknown')
     setMicErrorName(undefined)
     setMicReason(undefined)
+    setMicUnpublished(false)
     setMicSilent(false)
   }, [])
 
@@ -161,6 +187,8 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
   }, [])
   const attemptRef = useRef(0)
   const sessionRef = useRef<WidgetSessionResponse | null>(null)
+  /** Whether the agent has joined this attempt's call. */
+  const agentConnectedRef = useRef(false)
 
   // --- Warm-mic management ---
   // The stream acquired at connect() is held (not stopped) until the call
@@ -244,19 +272,63 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     setSession(null)
     setMuted(false)
     setMicSilent(false)
-    opts.onDisconnect?.()
-    setTimeout(() => setState('idle'), 1500)
-  }, [opts.onDisconnect])
+    onDisconnectRef.current?.()
+    // Only if nothing newer happened: the visitor may already be calling again.
+    setTimeout(() => setState((s) => (s === 'disconnected' ? 'idle' : s)), 1500)
+  }, [])
+
+  // The voice connection never came up: say so instead of looking like a hang-up.
+  const failConnection = useCallback(() => {
+    attemptRef.current++ // a session still on its way must not start a call now
+    sessionRef.current = null
+    setState('error')
+    setSession(null)
+    setMuted(false)
+    setMicSilent(false)
+    setError(CONNECTION_FAILED_MESSAGE)
+    setErrorCode(CONNECTION_FAILED)
+    onConnectionFailedRef.current?.({ error: CONNECTION_FAILED, message: CONNECTION_FAILED_MESSAGE })
+    // A dropped connection has always called this; pages reset their own call UI on it.
+    onDisconnectRef.current?.()
+  }, [])
+
+  // The call couldn't be set up at all: the API refused, or never answered.
+  const failSetup = useCallback((code: string, message: string) => {
+    attemptRef.current++
+    setState('error')
+    setError(message)
+    setErrorCode(code)
+    onErrorRef.current?.({ error: code, message })
+  }, [])
+
+  useEffect(() => {
+    if (state !== 'connecting') return
+    const id = setTimeout(() => {
+      // The agent may have joined just now, before this timer was cleared.
+      if (agentConnectedRef.current) return
+      if (sessionRef.current) failConnection()
+      else failSetup('unknown', 'Unable to connect.')
+    }, CONNECT_TIMEOUT_MS)
+    return () => clearTimeout(id)
+  }, [state, failConnection, failSetup])
+
+  const handleRoomDisconnected = useCallback(() => {
+    if (agentConnectedRef.current) handleDisconnect()
+    else failConnection()
+  }, [handleDisconnect, failConnection])
 
   const handleAgentConnected = useCallback(() => {
+    agentConnectedRef.current = true
     setState('connected')
-    opts.onConnect?.()
-  }, [opts.onConnect])
+    onConnectRef.current?.()
+  }, [])
 
   const connect = useCallback(async () => {
     if (state === 'connecting' || state === 'connected') return
     setState('connecting')
     setError(undefined)
+    setErrorCode(undefined)
+    agentConnectedRef.current = false
     resetMic()
     reportedMicIssuesRef.current = new Set()
     const attempt = ++attemptRef.current
@@ -319,16 +391,11 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
       sessionRef.current = sess
       setSession(sess)
     } catch (err) {
-      setState('error')
-      if (err instanceof WidgetAPIError) {
-        setError(err.message)
-        opts.onError?.({ error: err.code, message: err.message })
-      } else {
-        setError('Unable to connect.')
-        opts.onError?.({ error: 'unknown', message: 'Unable to connect.' })
-      }
+      if (!isThisAttempt()) return
+      if (err instanceof WidgetAPIError) failSetup(err.code, err.message)
+      else failSetup('unknown', 'Unable to connect.')
     }
-  }, [opts.publishableKey, opts.apiBase, opts.language, opts.voice, opts.context, opts.analytics, state, opts.onError, releaseWarmMic, handleMicOk, handleMicError, resetMic])
+  }, [opts.publishableKey, opts.apiBase, opts.language, opts.voice, opts.context, opts.analytics, state, failSetup, releaseWarmMic, handleMicOk, handleMicError, resetMic])
 
   const disconnect = useCallback(() => {
     handleDisconnect()
@@ -403,7 +470,7 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
   }, [micBase])
 
   const micStatus = effectiveMicStatus({
-    base: micBase,
+    base: micUnpublished && state !== 'connected' ? 'unknown' : micBase,
     silent: micSilent,
     promptPending: micPromptPending,
     connected: state === 'connected',
@@ -430,14 +497,21 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     onMicIssueRef.current?.(micIssue)
   }, [micIssue])
 
+  const handleCallMicError = useCallback((err: unknown) => {
+    handleMicError(err)
+    if (!agentConnectedRef.current && isPublishError(err)) setMicUnpublished(true)
+  }, [handleMicError])
+
   // AudioHandler reports only while its own call is the current one.
-  const callMicHandlers = useMemo(
+  const callHandlers = useMemo(
     () => guardToCall(session, () => sessionRef.current, {
+      onAgentConnected: handleAgentConnected,
+      onDisconnected: handleRoomDisconnected,
       onMicPublished: handleMicOk,
-      onMicError: handleMicError,
+      onMicError: handleCallMicError,
       onMicSilence: setMicSilent,
     }),
-    [session, handleMicOk, handleMicError],
+    [session, handleAgentConnected, handleRoomDisconnected, handleMicOk, handleCallMicError],
   )
 
   const audio: ReactNode = session
@@ -451,11 +525,9 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
           connect: true,
         },
         createElement(AudioHandler, {
-          onAgentConnected: handleAgentConnected,
-          onDisconnected: handleDisconnect,
           muted,
           onAudioLevel: setAudioLevel,
-          ...callMicHandlers,
+          ...callHandlers,
           micRetryNonce,
         }),
       )
@@ -468,6 +540,7 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     toggleMute,
     isMuted: muted,
     error,
+    errorCode,
     agentName: session?.agent_name,
     audioLevel: 0, // deprecated — use audioLevelRef for real-time reads
     audioLevelRef,

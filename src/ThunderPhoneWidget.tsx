@@ -1,8 +1,10 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { WidgetButton } from './WidgetButton'
 import { WidgetStatus } from './WidgetStatus'
 import { Waveform } from './Waveform'
 import { MicNotice } from './MicNotice'
+import { ConnectionNotice } from './ConnectionNotice'
+import { CALL_NOT_STARTED_MESSAGE, CONNECTION_FAILED_MESSAGE, CONNECTION_FAILED } from './connection'
 import { ChatPanel } from './ChatPanel'
 import { useThunderPhone } from './useThunderPhone'
 import { useThunderPhoneChat } from './useThunderPhoneChat'
@@ -40,7 +42,7 @@ function posStyle(p: WidgetPosition): React.CSSProperties {
 
 export function ThunderPhoneWidget({
   publishableKey, apiBase, language, voice, context, analytics, onConnect, onDisconnect, onError,
-  onMicIssue, micNotice = true, className, ringtone, channels,
+  onConnectionFailed, onMicIssue, micNotice = true, className, ringtone, channels,
   position = 'bottom-right',
   primaryColor,
   title,
@@ -59,16 +61,22 @@ export function ThunderPhoneWidget({
     return (r * 299 + g * 587 + b * 114) / 1000 > 150
   })()
   const startIconColor = isLightAccent ? '#000' : '#fff'
-  const phone = useThunderPhone({ publishableKey, apiBase, language, voice, context, analytics, onConnect, onDisconnect, onError, onMicIssue, ringtone })
+  const phone = useThunderPhone({ publishableKey, apiBase, language, voice, context, analytics, onConnect, onDisconnect, onError, onConnectionFailed, onMicIssue, ringtone })
   const chat = useThunderPhoneChat({ publishableKey, apiBase, language, context, channels, onError })
   const levelRef = phone.audioLevelRef
 
   const voiceOn = chat.channels === 'voice' || chat.channels === 'both'
   const textOn = chat.available
   const chatOpen = textOn && chat.status !== 'idle'
+  // Starting a chat instead settles a failed call: don't bring its notice back when the chat closes.
+  const [chatSinceFailure, setChatSinceFailure] = useState(false)
+  useEffect(() => {
+    setChatSinceFailure((seen) => phone.state === 'error' && (seen || chatOpen))
+  }, [phone.state, chatOpen])
+  const callFailed = phone.state === 'error' && !chatOpen && !chatSinceFailure
   // One title for the bar and the panel; "Voice assistant" only while the bar offers a call.
   const heading = title ?? (voiceOn && !chatOpen ? 'Voice assistant' : 'Chat assistant')
-  const subtitle = !chatOpen ? 'Available now' : chat.status === 'ended' ? 'Chat ended' : 'Chatting'
+  const subtitle = !chatOpen ? (callFailed ? "Couldn't connect" : 'Available now') : chat.status === 'ended' ? 'Chat ended' : 'Chatting'
 
   const act = () => {
     if (chatOpen) return // no switching from a chat to a call in v1
@@ -98,7 +106,13 @@ export function ThunderPhoneWidget({
   // The notice and the chat sit on the side of the bar facing into the page.
   const noticeAbove = position.startsWith('bottom')
   const placement = noticeAbove ? 'above' : 'below'
-  const notice = micNotice && phone.micIssue ? (
+  const notice = callFailed ? (
+    <ConnectionNotice
+      message={phone.errorCode === CONNECTION_FAILED ? CONNECTION_FAILED_MESSAGE : CALL_NOT_STARTED_MESSAGE}
+      onRetry={phone.connect}
+      placement={placement}
+    />
+  ) : micNotice && phone.micIssue ? (
     <MicNotice
       status={phone.micIssue.kind}
       message={phone.micIssue.message}

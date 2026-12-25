@@ -1,3 +1,4 @@
+import type { ConnectionFailure } from './connection'
 import type { MicIssue } from './micStatus'
 
 export interface WidgetSessionResponse {
@@ -90,6 +91,8 @@ export interface ThunderPhoneWidgetProps {
   onConnect?: () => void
   onDisconnect?: () => void
   onError?: (error: WidgetError) => void
+  /** Called when a call was set up but its voice connection never came up, before `onDisconnect`. `onError` isn't called for this. */
+  onConnectionFailed?: (failure: ConnectionFailure) => void
   /**
    * Called when we can't hear the visitor (mic blocked, missing, failing,
    * prompt unanswered, or silent on a live call); once per kind per call.

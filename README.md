@@ -39,6 +39,7 @@ function App() {
 | `onConnect` | `() => void` | No | Called when the voice session connects |
 | `onDisconnect` | `() => void` | No | Called when the session ends |
 | `onError` | `(error) => void` | No | Called on errors. Error has `error` (code) and `message` fields |
+| `onConnectionFailed` | `(failure) => void` | No | Called when the voice connection never came up; see [Calls that don't connect](#calls-that-dont-connect) |
 | `onMicIssue` | `(issue) => void` | No | Called when we can't hear the visitor; see [Microphone problems](#microphone-problems) |
 | `micNotice` | `boolean` | No | Show the built-in "we can't hear you" notice. Defaults to `true`; `false` hides it while `onMicIssue` still fires |
 | `className` | `string` | No | Additional CSS class for the widget container |
@@ -179,6 +180,7 @@ function CustomCallButton() {
 | `onConnect` | `() => void` | No | Called when the voice session connects |
 | `onDisconnect` | `() => void` | No | Called when the session ends |
 | `onError` | `(error) => void` | No | Called on errors |
+| `onConnectionFailed` | `(failure) => void` | No | Called when the voice connection never came up; see [Calls that don't connect](#calls-that-dont-connect) |
 | `onMicIssue` | `(issue) => void` | No | Called when we can't hear the visitor; see [Microphone problems](#microphone-problems) |
 | `ringtone` | `boolean \| string` | No | Play a ringtone while connecting. `true` for default, or a URL for custom audio |
 
@@ -192,12 +194,19 @@ function CustomCallButton() {
 | `toggleMute` | `() => void` | Toggle microphone mute |
 | `isMuted` | `boolean` | Whether the mic is muted |
 | `error` | `string \| undefined` | Error message if state is `'error'` |
+| `errorCode` | `string \| undefined` | Code behind `error`, e.g. `connection_failed` |
 | `agentName` | `string \| undefined` | Name of the connected agent |
 | `audio` | `ReactNode` | Invisible element — must be rendered in the tree |
 | `micStatus` | `'unknown' \| 'ok' \| 'denied' \| 'no_device' \| 'unsupported' \| 'failed' \| 'prompt' \| 'silent'` | Whether the visitor's microphone reaches us |
 | `micMessage` | `string \| undefined` | Short English explanation and fix for a mic problem |
 | `micIssue` | `{ kind, message, errorName?, reason? } \| undefined` | The current mic problem in full |
 | `retryMic` | `() => void` | Ask for the mic again (outside a call) or restart it (during one) |
+
+## Calls that don't connect
+
+If the visitor's browser can't open the voice connection (often a VPN, firewall or ad blocker), or the call is still connecting after 35 s, the widget stops and shows a notice with **Try again**. It calls `onConnectionFailed({ error: 'connection_failed', message })`, then `onDisconnect`; `onError` isn't called. With the headless hook, `state` is `'error'` and `errorCode` is `connection_failed`.
+
+If the call couldn't be set up at all, the widget shows a notice too, and `onError` gets the API's error code.
 
 ## Microphone problems
 
