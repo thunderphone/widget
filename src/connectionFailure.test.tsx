@@ -110,7 +110,7 @@ describe('a call that never connects', () => {
     reply(session())
     await flush()
     expect(callProps).toBeNull()
-    expect(events).toEqual(['connection_failed', 'disconnect'])
+    expect(events).toEqual(['error:unknown'])
   })
 
   it('does not bring the notice back after a chat', async () => {

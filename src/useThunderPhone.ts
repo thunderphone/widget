@@ -150,6 +150,8 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
   onConnectRef.current = opts.onConnect
   const onDisconnectRef = useRef(opts.onDisconnect)
   onDisconnectRef.current = opts.onDisconnect
+  const onErrorRef = useRef(opts.onError)
+  onErrorRef.current = opts.onError
   const onConnectionFailedRef = useRef(opts.onConnectionFailed)
   onConnectionFailedRef.current = opts.onConnectionFailed
 
@@ -290,14 +292,25 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     onDisconnectRef.current?.()
   }, [])
 
+  // The call couldn't be set up at all: the API refused, or never answered.
+  const failSetup = useCallback((code: string, message: string) => {
+    attemptRef.current++
+    setState('error')
+    setError(message)
+    setErrorCode(code)
+    onErrorRef.current?.({ error: code, message })
+  }, [])
+
   useEffect(() => {
     if (state !== 'connecting') return
     const id = setTimeout(() => {
       // The agent may have joined just now, before this timer was cleared.
-      if (!agentConnectedRef.current) failConnection()
+      if (agentConnectedRef.current) return
+      if (sessionRef.current) failConnection()
+      else failSetup('unknown', 'Unable to connect.')
     }, CONNECT_TIMEOUT_MS)
     return () => clearTimeout(id)
-  }, [state, failConnection])
+  }, [state, failConnection, failSetup])
 
   const handleRoomDisconnected = useCallback(() => {
     if (agentConnectedRef.current) handleDisconnect()
@@ -379,18 +392,10 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
       setSession(sess)
     } catch (err) {
       if (!isThisAttempt()) return
-      setState('error')
-      if (err instanceof WidgetAPIError) {
-        setError(err.message)
-        setErrorCode(err.code)
-        opts.onError?.({ error: err.code, message: err.message })
-      } else {
-        setError('Unable to connect.')
-        setErrorCode('unknown')
-        opts.onError?.({ error: 'unknown', message: 'Unable to connect.' })
-      }
+      if (err instanceof WidgetAPIError) failSetup(err.code, err.message)
+      else failSetup('unknown', 'Unable to connect.')
     }
-  }, [opts.publishableKey, opts.apiBase, opts.language, opts.voice, opts.context, opts.analytics, state, opts.onError, releaseWarmMic, handleMicOk, handleMicError, resetMic])
+  }, [opts.publishableKey, opts.apiBase, opts.language, opts.voice, opts.context, opts.analytics, state, failSetup, releaseWarmMic, handleMicOk, handleMicError, resetMic])
 
   const disconnect = useCallback(() => {
     handleDisconnect()
