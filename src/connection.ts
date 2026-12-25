@@ -8,7 +8,8 @@ export const CONNECTION_FAILED_MESSAGE =
 export const CALL_NOT_STARTED_MESSAGE = "The call couldn't start. Please try again in a moment."
 
 /**
- * Longest a call may stay on "Connecting" before we call it failed. Longer than
- * LiveKit's own 15 s limits, so a slow connection that recovers still gets through.
+ * Longest a call may stay on "Connecting" before we call it failed: a backstop
+ * for when LiveKit doesn't give up by itself. Its own limits run one after the
+ * other (15 s to reach the server, then 15 s for the audio), so leave room for both.
  */
-export const CONNECT_TIMEOUT_MS = 20000
+export const CONNECT_TIMEOUT_MS = 35000

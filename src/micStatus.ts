@@ -99,6 +99,12 @@ export function micStatusFromError(err: unknown): HardMicIssueKind {
   }
 }
 
+/** `failed` because the mic couldn't be sent to the call, not because the browser couldn't open it. */
+export function isPublishError(err: unknown): boolean {
+  return micStatusFromError(err) === 'failed'
+    && !['NotReadableError', 'TrackStartError', 'AbortError'].includes(errorName(err) ?? '')
+}
+
 /** The finer cause of an error, where the advice differs. */
 export function micReasonFromError(err: unknown): MicIssueReason | undefined {
   if (micStatusFromError(err) !== 'denied') return undefined

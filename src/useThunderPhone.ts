@@ -10,6 +10,7 @@ import {
   isMicIssue,
   micIssueMessage,
   micReasonFromError,
+  isPublishError,
   micStatusFromError,
   type MicBaseStatus,
   type MicIssue,
@@ -138,6 +139,14 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
   const reportedMicIssuesRef = useRef(new Set<MicStatus>())
   const onMicIssueRef = useRef(opts.onMicIssue)
   onMicIssueRef.current = opts.onMicIssue
+  // Read through refs: pages pass these inline, and a new identity on every
+  // render must not re-run the live call's room listeners.
+  const onConnectRef = useRef(opts.onConnect)
+  onConnectRef.current = opts.onConnect
+  const onDisconnectRef = useRef(opts.onDisconnect)
+  onDisconnectRef.current = opts.onDisconnect
+  const onErrorRef = useRef(opts.onError)
+  onErrorRef.current = opts.onError
 
   const handleMicOk = useCallback(() => {
     setMicBase('ok')
@@ -256,9 +265,10 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     setSession(null)
     setMuted(false)
     setMicSilent(false)
-    opts.onDisconnect?.()
-    setTimeout(() => setState('idle'), 1500)
-  }, [opts.onDisconnect])
+    onDisconnectRef.current?.()
+    // Only if nothing newer happened: the visitor may already be calling again.
+    setTimeout(() => setState((s) => (s === 'disconnected' ? 'idle' : s)), 1500)
+  }, [])
 
   // The voice connection never came up: say so instead of looking like a hang-up.
   const failConnection = useCallback(() => {
@@ -270,18 +280,19 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
     setMicSilent(false)
     setError(CONNECTION_FAILED_MESSAGE)
     setErrorCode(CONNECTION_FAILED)
-    opts.onError?.({ error: CONNECTION_FAILED, message: CONNECTION_FAILED_MESSAGE })
+    onErrorRef.current?.({ error: CONNECTION_FAILED, message: CONNECTION_FAILED_MESSAGE })
     // A dropped connection has always called this; pages reset their own call UI on it.
-    opts.onDisconnect?.()
-  }, [opts.onError, opts.onDisconnect])
+    onDisconnectRef.current?.()
+  }, [])
 
-  const failConnectionRef = useRef(failConnection)
-  failConnectionRef.current = failConnection
   useEffect(() => {
     if (state !== 'connecting') return
-    const id = setTimeout(() => failConnectionRef.current(), CONNECT_TIMEOUT_MS)
+    const id = setTimeout(() => {
+      // The agent may have joined just now, before this timer was cleared.
+      if (!agentConnectedRef.current) failConnection()
+    }, CONNECT_TIMEOUT_MS)
     return () => clearTimeout(id)
-  }, [state])
+  }, [state, failConnection])
 
   const handleRoomDisconnected = useCallback(() => {
     if (agentConnectedRef.current) handleDisconnect()
@@ -291,8 +302,8 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
   const handleAgentConnected = useCallback(() => {
     agentConnectedRef.current = true
     setState('connected')
-    opts.onConnect?.()
-  }, [opts.onConnect])
+    onConnectRef.current?.()
+  }, [])
 
   const connect = useCallback(async () => {
     if (state === 'connecting' || state === 'connected') return
@@ -478,7 +489,7 @@ export function useThunderPhone(opts: UseThunderPhoneOptions): UseThunderPhoneRe
 
   const handleCallMicError = useCallback((err: unknown) => {
     handleMicError(err)
-    if (!agentConnectedRef.current && micStatusFromError(err) === 'failed') setMicUnpublished(true)
+    if (!agentConnectedRef.current && isPublishError(err)) setMicUnpublished(true)
   }, [handleMicError])
 
   // AudioHandler reports only while its own call is the current one.

@@ -202,7 +202,7 @@ function CustomCallButton() {
 
 ## Calls that don't connect
 
-If the visitor's browser can't open the voice connection (often a VPN, firewall or ad blocker), or the call is still connecting after 20 s, the widget stops, shows a notice with **Try again**, and calls `onError` with the code `connection_failed`, then `onDisconnect`. Other codes mean the call couldn't be set up at all.
+If the visitor's browser can't open the voice connection (often a VPN, firewall or ad blocker), or the call is still connecting after 35 s, the widget stops, shows a notice with **Try again**, and calls `onError` with the code `connection_failed`, then `onDisconnect`. Other codes mean the call couldn't be set up at all.
 
 `onError` covers more than the microphone, so check `error` before telling the visitor what went wrong; microphone problems have their own callback, `onMicIssue`.
 

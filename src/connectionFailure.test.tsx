@@ -12,7 +12,7 @@ interface CallProps {
 }
 let callProps: CallProps | null = null
 vi.mock('@livekit/components-react', () => ({ LiveKitRoom: ({ children }: { children: ReactNode }) => <>{children}</> }))
-vi.mock('./AudioHandler', () => ({ AudioHandler: (p: CallProps) => { callProps = p; return null } }))
+vi.mock('./AudioHandler', () => ({ AudioHandler: (p: CallProps) => { callProps = p; connectHandlers.add(p.onAgentConnected).add(p.onDisconnected); return null } }))
 
 import { ThunderPhoneWidget } from './ThunderPhoneWidget'
 import { CALL_NOT_STARTED_MESSAGE, CONNECTION_FAILED_MESSAGE, CONNECT_TIMEOUT_MS } from './connection'
@@ -24,6 +24,8 @@ let root: Root
 let host: HTMLElement
 let sessionReply: () => Promise<Response> | Response
 const events: string[] = []
+let channels = 'voice'
+let connectHandlers = new Set<unknown>()
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const session = () => json({ call_id: 1, token: 't', room_name: 'r', server_url: 'wss://x', agent_name: 'Ava' })
 
@@ -39,12 +41,22 @@ beforeEach(async () => {
   vi.useFakeTimers()
   callProps = null
   events.length = 0
+  channels = 'voice'
+  connectHandlers = new Set()
   sessionReply = session
   vi.stubGlobal('fetch', vi.fn(async (url: string) =>
-    String(url).includes('/widget/session') ? sessionReply() : json({ channels: 'voice', turnstile_site_key: null })))
+    String(url).includes('/widget/session') ? sessionReply() : String(url).endsWith('/widget/chat')
+        ? json({ chat_id: 'c', chat_token: 't', messages: [], ended: false, end_reason: null }, 201)
+        : String(url).includes('/widget/chat/') ? json({ ended: true })
+        : json({ channels, turnstile_site_key: null })))
   vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } })
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
+  render()
+  await flush()
+})
+/** Renders with new inline callbacks each time, as most pages do. */
+function render() {
   act(() => root.render(
     <ThunderPhoneWidget
       publishableKey="pk"
@@ -53,8 +65,7 @@ beforeEach(async () => {
       onError={(e) => events.push(e.error)}
     />,
   ))
-  await flush()
-})
+}
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
@@ -101,6 +112,23 @@ describe('a call that never connects', () => {
     expect(events).toEqual(['connection_failed', 'disconnect'])
   })
 
+  it('does not bring the notice back after a chat', async () => {
+    act(() => root.unmount())
+    channels = 'both'
+    root = createRoot(host)
+    render()
+    await flush()
+    await press('Start call')
+    act(() => callProps!.onDisconnected())
+    expect(host.textContent).toContain(CONNECTION_FAILED_MESSAGE)
+    await press('Type instead')
+    expect(host.textContent).not.toContain(CONNECTION_FAILED_MESSAGE)
+    await press('Close chat')
+    expect(host.querySelector('.tp-type')).not.toBeNull()
+    expect(host.textContent).not.toContain(CONNECTION_FAILED_MESSAGE)
+    expect(host.textContent).toContain('Available now')
+  })
+
   it('shows a plain message when the call could not be set up', async () => {
     sessionReply = () => json({ error: 'origin_not_allowed', message: 'Origin not in allow list' }, 403)
     await press('Start call')
@@ -119,6 +147,42 @@ describe('a call that connects', () => {
     expect(events).toEqual(['connect', 'disconnect'])
     expect(host.querySelector('[role=alert]')).toBeNull()
     expect(host.textContent).toContain('Available now')
+  })
+
+  it('keeps the same call handlers when the page re-renders with new callbacks', async () => {
+    await press('Start call')
+    const before = connectHandlers.size
+    render()
+    act(() => callProps!.onAgentConnected())
+    render()
+    render()
+    expect(connectHandlers.size).toBe(before)
+    expect(events).toEqual(['connect'])
+  })
+
+  it('is not cut off when the agent joins as the time limit runs out', async () => {
+    await press('Start call')
+    await act(async () => {
+      callProps!.onAgentConnected() // not committed yet when the timer fires
+      vi.advanceTimersByTime(CONNECT_TIMEOUT_MS)
+    })
+    expect(events).toEqual(['connect'])
+    expect(host.textContent).not.toContain(CONNECTION_FAILED_MESSAGE)
+  })
+
+  it('redialling right after a hang-up is not reset to idle', async () => {
+    await press('Start call')
+    act(() => callProps!.onAgentConnected())
+    act(() => callProps!.onDisconnected())
+    await press('Start call')
+    await wait(2000)
+    expect(host.textContent).toContain('Connecting...')
+  })
+
+  it('shows a microphone the browser could not open throughout', async () => {
+    await press('Start call')
+    act(() => callProps!.onMicError(Object.assign(new Error('busy'), { name: 'NotReadableError' })))
+    expect(host.textContent).toContain(MIC_ISSUE_MESSAGES.failed)
   })
 
   it('reports a mic that failed while connecting once the call is up', async () => {
