@@ -38,7 +38,7 @@ function App() {
 | `apiBase` | `string` | No | API base URL (defaults to `https://api.thunderphone.com/v1`) |
 | `onConnect` | `() => void` | No | Called when the voice session connects |
 | `onDisconnect` | `() => void` | No | Called when the session ends |
-| `onError` | `(error) => void` | No | Called on errors. Error has `error` (code) and `message` fields |
+| `onError` | `(error) => void` | No | Called on errors. Error has `error` (code) and `message` fields; see [Calls that don't connect](#calls-that-dont-connect) |
 | `onMicIssue` | `(issue) => void` | No | Called when we can't hear the visitor; see [Microphone problems](#microphone-problems) |
 | `micNotice` | `boolean` | No | Show the built-in "we can't hear you" notice. Defaults to `true`; `false` hides it while `onMicIssue` still fires |
 | `className` | `string` | No | Additional CSS class for the widget container |
@@ -192,12 +192,19 @@ function CustomCallButton() {
 | `toggleMute` | `() => void` | Toggle microphone mute |
 | `isMuted` | `boolean` | Whether the mic is muted |
 | `error` | `string \| undefined` | Error message if state is `'error'` |
+| `errorCode` | `string \| undefined` | Code behind `error`, e.g. `connection_failed` |
 | `agentName` | `string \| undefined` | Name of the connected agent |
 | `audio` | `ReactNode` | Invisible element — must be rendered in the tree |
 | `micStatus` | `'unknown' \| 'ok' \| 'denied' \| 'no_device' \| 'unsupported' \| 'failed' \| 'prompt' \| 'silent'` | Whether the visitor's microphone reaches us |
 | `micMessage` | `string \| undefined` | Short English explanation and fix for a mic problem |
 | `micIssue` | `{ kind, message, errorName?, reason? } \| undefined` | The current mic problem in full |
 | `retryMic` | `() => void` | Ask for the mic again (outside a call) or restart it (during one) |
+
+## Calls that don't connect
+
+If the visitor's browser can't open the voice connection (often a VPN, firewall or ad blocker), or the call is still connecting after 20 s, the widget stops, shows a notice with **Try again**, and calls `onError` with the code `connection_failed`, then `onDisconnect`. Other codes mean the call couldn't be set up at all.
+
+`onError` covers more than the microphone, so check `error` before telling the visitor what went wrong; microphone problems have their own callback, `onMicIssue`.
 
 ## Microphone problems
 

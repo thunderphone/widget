@@ -3,6 +3,8 @@ import { WidgetButton } from './WidgetButton'
 import { WidgetStatus } from './WidgetStatus'
 import { Waveform } from './Waveform'
 import { MicNotice } from './MicNotice'
+import { ConnectionNotice } from './ConnectionNotice'
+import { CALL_NOT_STARTED_MESSAGE, CONNECTION_FAILED_MESSAGE, CONNECTION_FAILED } from './connection'
 import { ChatPanel } from './ChatPanel'
 import { useThunderPhone } from './useThunderPhone'
 import { useThunderPhoneChat } from './useThunderPhoneChat'
@@ -68,7 +70,7 @@ export function ThunderPhoneWidget({
   const chatOpen = textOn && chat.status !== 'idle'
   // One title for the bar and the panel; "Voice assistant" only while the bar offers a call.
   const heading = title ?? (voiceOn && !chatOpen ? 'Voice assistant' : 'Chat assistant')
-  const subtitle = !chatOpen ? 'Available now' : chat.status === 'ended' ? 'Chat ended' : 'Chatting'
+  const subtitle = !chatOpen ? (phone.state === 'error' ? "Couldn't connect" : 'Available now') : chat.status === 'ended' ? 'Chat ended' : 'Chatting'
 
   const act = () => {
     if (chatOpen) return // no switching from a chat to a call in v1
@@ -98,7 +100,14 @@ export function ThunderPhoneWidget({
   // The notice and the chat sit on the side of the bar facing into the page.
   const noticeAbove = position.startsWith('bottom')
   const placement = noticeAbove ? 'above' : 'below'
-  const notice = micNotice && phone.micIssue ? (
+  const callFailed = phone.state === 'error' && !chatOpen
+  const notice = callFailed ? (
+    <ConnectionNotice
+      message={phone.errorCode === CONNECTION_FAILED ? CONNECTION_FAILED_MESSAGE : CALL_NOT_STARTED_MESSAGE}
+      onRetry={phone.connect}
+      placement={placement}
+    />
+  ) : micNotice && phone.micIssue ? (
     <MicNotice
       status={phone.micIssue.kind}
       message={phone.micIssue.message}
